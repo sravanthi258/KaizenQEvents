@@ -18,7 +18,7 @@ const AdminLoginsPage: React.FC = () => {
       // The prompt says "Users & Logins" sheet, so it might be the same sheet, or we derive it.
       const data = await GoogleSheetsService.getLogins();
       setLogins(data);
-    } catch (err) {
+    } catch {
       setError('Failed to fetch login activity data. Please check connection and sheet permissions.');
     } finally {
       setIsLoading(false);
@@ -26,7 +26,20 @@ const AdminLoginsPage: React.FC = () => {
   };
 
   useEffect(() => {
-    fetchLogins();
+    let active = true;
+    GoogleSheetsService.getLogins()
+      .then((data) => {
+        if (active) setLogins(data);
+      })
+      .catch(() => {
+        if (active) setError('Failed to fetch login activity data. Please check connection and sheet permissions.');
+      })
+      .finally(() => {
+        if (active) setIsLoading(false);
+      });
+    return () => {
+      active = false;
+    };
   }, []);
 
   const columns = React.useMemo(() => {
@@ -63,6 +76,7 @@ const AdminLoginsPage: React.FC = () => {
             <select 
               value={dateFilter}
               onChange={(e) => setDateFilter(e.target.value as any)}
+              aria-label="Filter login activity by date range"
               className="pl-9 pr-8 py-2 bg-white border border-gray-200 text-gray-700 text-sm rounded-lg shadow-sm focus:outline-none focus:ring-2 focus:ring-blue-500 appearance-none"
             >
               <option value="All">All Time</option>

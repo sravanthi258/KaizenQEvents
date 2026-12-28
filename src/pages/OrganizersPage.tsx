@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { Search } from 'lucide-react';
 import { organizerService } from '../services';
 import type { OrganizerProfile } from '../types';
@@ -19,31 +19,29 @@ const OrganizerCardSkeleton: React.FC = () => (
 
 const OrganizersPage: React.FC = () => {
   const [organizers, setOrganizers] = useState<OrganizerProfile[]>([]);
-  const [filtered, setFiltered] = useState<OrganizerProfile[]>([]);
   const [loading, setLoading] = useState(true);
   const [query, setQuery] = useState('');
 
   useEffect(() => {
+    let active = true;
     organizerService.getAll().then((orgs) => {
+      if (!active) return;
       setOrganizers(orgs);
-      setFiltered(orgs);
       setLoading(false);
     });
+    return () => {
+      active = false;
+    };
   }, []);
 
-  useEffect(() => {
-    if (!query.trim()) {
-      setFiltered(organizers);
-      return;
-    }
+  const filtered = useMemo(() => {
+    if (!query.trim()) return organizers;
     const q = query.toLowerCase();
-    setFiltered(
-      organizers.filter(
-        (o) =>
-          o.name.toLowerCase().includes(q) ||
-          o.company.toLowerCase().includes(q) ||
-          o.role.toLowerCase().includes(q)
-      )
+    return organizers.filter(
+      (o) =>
+        o.name.toLowerCase().includes(q) ||
+        o.company.toLowerCase().includes(q) ||
+        o.role.toLowerCase().includes(q)
     );
   }, [query, organizers]);
 

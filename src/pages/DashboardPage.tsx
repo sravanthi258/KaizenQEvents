@@ -8,6 +8,7 @@ import { Button, Skeleton } from '../components/ui';
 import { useAuth } from '../context/AuthContext';
 import { registrationService } from '../services/registration';
 import { events } from '../data/events';
+import { getEventType } from '../services/eventCatalogService';
 import type { Event } from '../types';
 import { formatDateRange } from '../utils';
 import { SEO } from '../components/SEO';
@@ -48,7 +49,7 @@ const DashboardPage: React.FC = () => {
           return {
             reg: {
               ...reg,
-              ticketId: (reg as any).ticketId || `KQE-${Math.floor(100000 + Math.random() * 900000)}`,
+              ticketId: (reg as any).ticketId || '',
             },
             event: found,
           };
@@ -187,7 +188,7 @@ const DashboardPage: React.FC = () => {
                         )}
                       </div>
                       <span className="text-xs font-mono font-bold text-[#5F6368] bg-[#F1F3F4] px-2 py-0.5 rounded-md">
-                        {reg.ticketId}
+                        {reg.ticketId || 'Pending ID'}
                       </span>
                     </div>
 
@@ -231,6 +232,15 @@ const DashboardPage: React.FC = () => {
                       </a>
                     )}
                     <div className="flex gap-2 ml-auto">
+                      {event && getEventType(event) === 'hackathon' && (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => navigate(`/events/${event.id}/team`)}
+                        >
+                          Team Workspace
+                        </Button>
+                      )}
                       {event && (
                         <Button
                           variant="ghost"
@@ -241,11 +251,12 @@ const DashboardPage: React.FC = () => {
                         </Button>
                       )}
                       <Button
-                        variant="primary"
+                        variant={reg.ticketId ? 'primary' : 'secondary'}
                         size="sm"
-                        onClick={() => navigate(`/pass/${reg.ticketId}`, { state: { reg, event } })}
+                        disabled={!reg.ticketId}
+                        onClick={() => reg.ticketId && navigate(`/pass/${reg.ticketId}`, { state: { reg, event } })}
                       >
-                        <Printer size={13} className="mr-1" /> Get a Pass
+                        <Printer size={13} className="mr-1" /> {reg.ticketId ? 'Get a Pass' : 'Pass Pending'}
                       </Button>
                     </div>
                   </div>

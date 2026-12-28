@@ -1,12 +1,11 @@
 import React, { useState } from 'react';
-import { useNavigate, useLocation } from 'react-router-dom';
+import { useNavigate, useLocation, Link } from 'react-router-dom';
 import {
   ArrowLeft, Shield, User, Mail, KeyRound, Building,
   GraduationCap, Phone, CheckCircle2, AlertCircle, Eye, EyeOff
 } from 'lucide-react';
 import { Button } from '../components/ui';
 import { useAuth } from '../context/AuthContext';
-import { GoogleOAuthModal } from '../components/auth/GoogleOAuthModal';
 import { SEO } from '../components/SEO';
 
 const YEAR_OPTIONS = [
@@ -22,10 +21,9 @@ const YEAR_OPTIONS = [
 const LoginPage: React.FC = () => {
   const navigate = useNavigate();
   const location = useLocation();
-  const { loginWithEmail, registerWithEmail, loginWithGoogle } = useAuth();
+  const { loginWithEmail, registerWithEmail, loginWithGoogle, sendPasswordReset, authError, clearAuthError } = useAuth();
 
-  const [authMode, setAuthMode] = useState<'email-login' | 'email-register'>('email-login');
-  const [googleModalOpen, setGoogleModalOpen] = useState(false);
+  const [authMode, setAuthMode] = useState<'email-login' | 'email-register' | 'password-reset'>('email-login');
   const [googleLoading, setGoogleLoading] = useState(false);
   const [loading, setLoading] = useState(false);
   const [signedInSuccess, setSignedInSuccess] = useState(false);
@@ -34,15 +32,13 @@ const LoginPage: React.FC = () => {
   const handleGoogleClick = async () => {
     setGoogleLoading(true);
     setAuthMessage(null);
+    clearAuthError();
     try {
       const user = await loginWithGoogle();
       handleGoogleSuccess(user.displayName);
-    } catch (err: any) {
-      setAuthMessage({ type: 'error', text: err.message });
-      // Only open fallback modal if it's not a generic error that we handled with a friendly message
-      if (!err.message.includes('Google sign-in could not be completed') && !err.message.includes('was blocked')) {
-         setGoogleModalOpen(true);
-      }
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : 'Google sign-in could not be completed.';
+      setAuthMessage({ type: 'error', text: message });
     } finally {
       setGoogleLoading(false);
     }
@@ -65,11 +61,34 @@ const LoginPage: React.FC = () => {
   const [branch, setBranch] = useState('');
   const [year, setYear] = useState('3rd Year');
 
-  const fromPath = (location.state as { from?: string })?.from || '/';
+  const rawFrom = (location.state as { from?: string })?.from || '/';
+  const fromPath = rawFrom.startsWith('/') && !rawFrom.startsWith('//') && !rawFrom.includes('\\') ? rawFrom : '/';
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setAuthMessage(null);
+    clearAuthError();
+
+    if (authMode === 'password-reset') {
+      if (!email.trim()) {
+        setAuthMessage({ type: 'error', text: 'Please enter your email address.' });
+        return;
+      }
+      setLoading(true);
+      try {
+        await sendPasswordReset(email.trim());
+        setAuthMessage({
+          type: 'success',
+          text: 'If an account exists for this email, a password reset link has been sent.',
+        });
+      } catch (err: unknown) {
+        const message = err instanceof Error ? err.message : 'Could not send reset email.';
+        setAuthMessage({ type: 'error', text: message });
+      } finally {
+        setLoading(false);
+      }
+      return;
+    }
 
     if (authMode === 'email-login') {
       if (!email.trim() || !password) {
@@ -142,12 +161,6 @@ const LoginPage: React.FC = () => {
         description="Sign in to your Kaizen Q Events account" 
         noindex={true} 
       />
-      <GoogleOAuthModal
-        isOpen={googleModalOpen}
-        onClose={() => setGoogleModalOpen(false)}
-        onSuccess={handleGoogleSuccess}
-      />
-
       <div className="w-full max-w-md">
         <button
           onClick={() => navigate(-1)}
@@ -240,20 +253,20 @@ const LoginPage: React.FC = () => {
                 </button>
               </div>
 
-              {authMessage && (
+              {(authMessage || authError) && (
                 <div
                   className={`p-3.5 rounded-xl text-xs flex items-start gap-2.5 transition-all ${
-                    authMessage.type === 'success'
+                    authMessage?.type === 'success'
                       ? 'bg-[#E8F5E9] text-[#2E7D32] border border-[#C8E6C9]'
                       : 'bg-[#FFEBEE] text-[#C62828] border border-[#FFCDD2]'
                   }`}
                 >
-                  {authMessage.type === 'success' ? (
+                  {authMessage?.type === 'success' ? (
                     <CheckCircle2 size={16} className="shrink-0 mt-0.5" />
                   ) : (
                     <AlertCircle size={16} className="shrink-0 mt-0.5" />
                   )}
-                  <span className="font-medium leading-relaxed">{authMessage.text}</span>
+                  <span className="font-medium leading-relaxed">{authMessage?.text || authError}</span>
                 </div>
               )}
 
@@ -298,9 +311,22 @@ const LoginPage: React.FC = () => {
                       <button
                         type="button"
                         onClick={() => setShowPassword(!showPassword)}
+                        aria-label={showPassword ? 'Hide password' : 'Show password'}
                         className="absolute inset-y-0 right-0 pr-3 flex items-center text-[#9AA0A6] hover:text-[#5F6368]"
                       >
                         {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                      </button>
+                    </div>
+                    <div className="text-right mt-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAuthMode('password-reset');
+                          setAuthMessage(null);
+                        }}
+                        className="text-xs font-semibold text-[#4285F4] hover:underline"
+                      >
+                        Forgot password?
                       </button>
                     </div>
                   </div>
@@ -314,6 +340,44 @@ const LoginPage: React.FC = () => {
                   >
                     Log In
                   </Button>
+                </form>
+              )}
+
+              {/* PASSWORD RESET MODE */}
+              {authMode === 'password-reset' && (
+                <form onSubmit={handleSubmit} className="space-y-4 pt-1 fade-in">
+                  <div>
+                    <label htmlFor="reset-email" className="block text-xs font-bold uppercase tracking-wider text-[#5F6368] mb-1">
+                      Account Email Address
+                    </label>
+                    <div className="relative">
+                      <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-[#9AA0A6]">
+                        <Mail size={16} />
+                      </div>
+                      <input
+                        id="reset-email"
+                        type="email"
+                        required
+                        value={email}
+                        onChange={(e) => setEmail(e.target.value)}
+                        placeholder="your.email@example.com"
+                        className="w-full pl-9 pr-4 py-2.5 bg-white border border-[#E8EAED] rounded-xl text-sm font-medium text-[#1A1A2E] placeholder-[#9AA0A6] focus:outline-none focus:border-[#4285F4] focus:ring-2 focus:ring-[#4285F4]/15"
+                      />
+                    </div>
+                  </div>
+                  <Button variant="primary" size="lg" fullWidth loading={loading} type="submit">
+                    Send Password Reset Link
+                  </Button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAuthMode('email-login');
+                      setAuthMessage(null);
+                    }}
+                    className="w-full text-xs font-semibold text-[#4285F4] hover:underline"
+                  >
+                    Back to Log In
+                  </button>
                 </form>
               )}
 
@@ -500,9 +564,9 @@ const LoginPage: React.FC = () => {
 
           <p className="text-center text-xs text-[#9AA0A6] leading-relaxed pt-2 border-t border-[#E8EAED]">
             By signing in, you agree to KQE's{' '}
-            <a href="#" className="text-[#4285F4] hover:underline">Terms of Service</a>
+            <Link to="/terms" className="text-[#4285F4] hover:underline">Terms of Service</Link>
             {' '}and{' '}
-            <a href="#" className="text-[#4285F4] hover:underline">Privacy Policy</a>.
+            <Link to="/privacy-policy" className="text-[#4285F4] hover:underline">Privacy Policy</Link>.
           </p>
         </div>
       </div>

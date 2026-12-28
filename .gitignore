@@ -17,6 +17,8 @@ dist-ssr
 backend/credentials/service-account.json
 backend/credentials/*.json
 !backend/credentials/service-account.template.json
+service-account*.json
+*firebase-adminsdk*.json
 
 # Editor directories and files
 .vscode/*

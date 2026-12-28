@@ -1,9 +1,10 @@
 import React, { useEffect, useState } from 'react';
-import { useLocation, useParams, useNavigate } from 'react-router-dom';
+import { useLocation, useParams, useNavigate, Link } from 'react-router-dom';
 import { QRCodeCanvas } from 'qrcode.react';
 import type { RegistrationPayload } from '../services/registration';
 import type { Event } from '../types';
 import { formatDateRange } from '../utils';
+import { isEventPriceValid } from '../services/eventCatalogService';
 import { SEO } from '../components/SEO';
 import { CheckCircle2, Award, Printer, ArrowLeft, Share2, Download } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
@@ -21,7 +22,7 @@ export const EventPassPage: React.FC = () => {
     location.state?.event || 
     (location.state?.reg?.eventId ? events.find(e => e.id === location.state.reg.eventId) : null)
   );
-  const [loading, setLoading] = useState(!location.state?.reg);
+  const [loading, setLoading] = useState(Boolean(!location.state?.reg && ticketId));
   const [isPdfGenerating, setIsPdfGenerating] = useState(false);
 
   useEffect(() => {
@@ -100,11 +101,12 @@ export const EventPassPage: React.FC = () => {
               return null;
             };
 
-            foundTicket = 
-              searchInSheet(data.genAI as Record<string, string | undefined>[], 'ai-bootcamp-01', 'Generative AI Masterclass') ||
-              searchInSheet(data.pythonAI as Record<string, string | undefined>[], 'python-bootcamp-02', 'Python with AI Bootcamp') ||
-              searchInSheet(data.gitGitHub as Record<string, string | undefined>[], 'git-github-03', 'Git & GitHub Bootcamp') ||
-              searchInSheet(data.javaAI as Record<string, string | undefined>[], 'java-bootcamp-04', 'Java with AI Bootcamp');
+            foundTicket =
+              searchInSheet(data.agenticAI || [], 'AGENTIC_AI', 'Generative AI + Agentic AI Engineering') ||
+              searchInSheet(data.genAI as Record<string, string | undefined>[], 'GENERATIVE AI', 'Generative AI Masterclass') ||
+              searchInSheet(data.pythonAI as Record<string, string | undefined>[], 'PYTHON', 'Python with AI Bootcamp') ||
+              searchInSheet(data.gitGitHub as Record<string, string | undefined>[], 'GITHUB', 'Git & GitHub Bootcamp') ||
+              searchInSheet(data.javaAI as Record<string, string | undefined>[], 'JAVA', 'Java with AI Bootcamp');
           }
 
           if (foundTicket) {
@@ -116,9 +118,7 @@ export const EventPassPage: React.FC = () => {
           setLoading(false);
         }
       };
-      fetchTicket();
-    } else {
-      setLoading(false);
+      void fetchTicket();
     }
   }, [reg, ticketId]);
 
@@ -149,24 +149,31 @@ export const EventPassPage: React.FC = () => {
   }
 
   const verifyUrl = `${window.location.origin}/verify/${ticketId}`;
+  const admissionLabel =
+    event?.isPaid && isEventPriceValid(event)
+      ? `PAID ADMISSION (₹${event.price})`
+      : event?.isPaid
+      ? 'PAID EVENT'
+      : 'FREE ADMISSION';
 
   return (
     <div className="min-h-screen bg-gray-100 py-4 sm:py-8 px-2 sm:px-4 flex flex-col font-sans">
       <SEO 
         title="Event Pass - Kaizen Q Events"
         description="Your official Kaizen Q Events registration pass"
+        noindex={true}
       />
       
       {/* Controls - Hidden when printing */}
       <div className="max-w-lg sm:max-w-2xl mx-auto w-full mb-6 flex justify-between items-center print:hidden px-2 sm:px-0">
-        <a 
-          href={user ? '/dashboard' : '/'}
+        <Link 
+          to={user ? '/dashboard' : '/'}
           className="flex items-center gap-2 px-4 py-2 bg-white border rounded-lg shadow-sm hover:bg-gray-50 text-gray-700 font-medium"
         >
           <ArrowLeft size={16} />
           <span className="hidden sm:inline">{user ? 'Back to Dashboard' : 'Go to Home'}</span>
           <span className="sm:hidden">Back</span>
-        </a>
+        </Link>
 
         <div className="flex items-center gap-2 sm:gap-3">
           {/* Share Pass */}
@@ -180,7 +187,7 @@ export const EventPassPage: React.FC = () => {
                     text: `My event pass for ${reg.eventTitle} — Kaizen Q Events`,
                     url: window.location.href,
                   });
-                } catch (_) { /* user cancelled */ }
+                } catch { /* user cancelled */ }
               } else {
                 await navigator.clipboard.writeText(window.location.href);
                 alert('Pass link copied to clipboard!');
@@ -242,7 +249,7 @@ export const EventPassPage: React.FC = () => {
                     pdf.roundedRect(W / 2 - 28, 8, 56, 30, 3, 3, 'F');
                     pdf.addImage(logoBase64, 'PNG', W / 2 - 26, 9, 52, 28);
                   }
-                } catch (_) { /* logo fetch failed — skip */ }
+                } catch { /* logo fetch failed — skip */ }
 
                 // OFFICIAL EVENT PASS label
                 pdf.setFontSize(9);
@@ -313,8 +320,8 @@ export const EventPassPage: React.FC = () => {
                 printLabel('DATE', col1, y);
                 printLabel('TIME', col2, y);
                 y += 4;
-                printValue(reg.eventTitle?.toLowerCase().includes('git') ? 'See Event Page' : 'See Event Page', col1, y);
-                printValue('06:00 PM - 07:30 PM', col2, y);
+                printValue(event ? formatDateRange(event.date, event.endDate || event.date) : 'See Event Page', col1, y);
+                printValue(event?.time ? `${event.time}${event.endTime ? ` - ${event.endTime}` : ''}` : '06:00 PM - 07:30 PM', col2, y);
                 y += 8;
 
                 printLabel('MODE', col1, y); y += 4;
@@ -387,7 +394,7 @@ export const EventPassPage: React.FC = () => {
                 pdf.setDrawColor(229, 231, 235);
                 pdf.line(0, 282, W, 282);
                 pdf.setFontSize(8); pdf.setFont('helvetica', 'bold'); pdf.setTextColor(17, 24, 39);
-                pdf.text('FREE ADMISSION', W / 2, 288, { align: 'center' });
+                pdf.text(admissionLabel, W / 2, 288, { align: 'center' });
                 pdf.setFontSize(7); pdf.setFont('helvetica', 'normal'); pdf.setTextColor(156, 163, 175);
                 pdf.text('© 2026 Kaizen Q Events • Official Event Registration Pass', W / 2, 293, { align: 'center' });
 
@@ -515,7 +522,7 @@ export const EventPassPage: React.FC = () => {
 
         {/* Footer */}
         <div className="absolute bottom-0 left-0 w-full bg-gray-50 py-6 text-center border-t border-gray-200">
-          <p className="text-sm font-bold text-gray-900 uppercase tracking-widest mb-1">FREE ADMISSION</p>
+          <p className="text-sm font-bold text-gray-900 uppercase tracking-widest mb-1">{admissionLabel}</p>
           <p className="text-xs text-gray-400">© 2026 Kaizen Q Events • Official Event Registration Pass</p>
         </div>
 

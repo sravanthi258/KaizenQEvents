@@ -27,7 +27,7 @@ const AdminDashboardPage: React.FC = () => {
     try {
       const result = await GoogleSheetsService.getAllDashboardData();
       setData(result);
-    } catch (err) {
+    } catch {
       setError('Failed to fetch dashboard data. Please check connection and sheet permissions.');
     } finally {
       setIsLoading(false);
@@ -36,12 +36,29 @@ const AdminDashboardPage: React.FC = () => {
   };
 
   useEffect(() => {
-    fetchData();
+    let active = true;
+    GoogleSheetsService.getAllDashboardData()
+      .then((result) => {
+        if (active) setData(result);
+      })
+      .catch(() => {
+        if (active) setError('Failed to fetch dashboard data. Please check connection and sheet permissions.');
+      })
+      .finally(() => {
+        if (active) setIsLoading(false);
+      });
     // Auto-refresh every 60 seconds
     const interval = setInterval(() => {
-      fetchData(true);
+      GoogleSheetsService.getAllDashboardData()
+        .then((result) => {
+          if (active) setData(result);
+        })
+        .catch(() => {});
     }, 60000);
-    return () => clearInterval(interval);
+    return () => {
+      active = false;
+      clearInterval(interval);
+    };
   }, []);
 
   if (isLoading) {

@@ -1,5 +1,7 @@
 import { collection, addDoc, getDocs, query, where } from 'firebase/firestore';
 import { db } from './firebase';
+import { generateTicketId } from '../utils/security';
+import { apiFetch } from './apiClient';
 
 // ============================================================
 // Registration Service (High-Scale Firestore Implementation)
@@ -41,7 +43,65 @@ export interface RegistrationPayload {
   ticketId?: string;
 }
 
+export interface FreeRegistrationServerResponse {
+  ok: true;
+  registrationId: string;
+  ticketId: string;
+  eventId: string;
+  eventTitle: string;
+  status: 'confirmed';
+  paymentStatus: 'free';
+  amountPaid: 0;
+  couponCode: string;
+}
+
 export const registrationService = {
+  /**
+   * Authoritative server-side free registration & 100%-off coupon redemption.
+   * Uses Vercel Serverless Function (`POST /api/registrations/free`) backed by Firestore transactions.
+   */
+  submitFreeRegistrationServer: async (
+    data: RegistrationPayload & { couponCode?: string }
+  ): Promise<{ success: boolean; message: string; ticketId: string; registrationId: string }> => {
+    const result = await apiFetch<FreeRegistrationServerResponse>('/api/registrations/free', {
+      method: 'POST',
+      body: JSON.stringify({
+        eventId: data.eventId,
+        fullName: data.fullName,
+        email: data.email.toLowerCase(),
+        phone: data.phone,
+        year: data.year,
+        college: data.college,
+        branch: data.branch,
+        couponCode: data.couponCode || '',
+      }),
+    });
+
+    const cachedPayload: RegistrationPayload = {
+      ...data,
+      email: data.email.toLowerCase(),
+      eventTitle: result.eventTitle || data.eventTitle,
+      ticketId: result.ticketId,
+      timestamp: new Date().toISOString(),
+    };
+
+    try {
+      const userKey = `kqe_user_regs_${data.email.toLowerCase()}`;
+      const userRegs: RegistrationPayload[] = JSON.parse(localStorage.getItem(userKey) || '[]');
+      const filtered = userRegs.filter((r) => r.eventId !== data.eventId);
+      filtered.unshift(cachedPayload);
+      localStorage.setItem(userKey, JSON.stringify(filtered));
+    } catch {
+      // Non-blocking local cache update
+    }
+
+    return {
+      success: true,
+      message: `Registration confirmed for ${result.eventTitle || data.eventTitle}! Ticket ID: ${result.ticketId}`,
+      ticketId: result.ticketId,
+      registrationId: result.registrationId,
+    };
+  },
   /**
    * Fetch registered bootcamps for a specific user email directly from Google Sheets
    * to ensure data is permanently synced across all devices without needing a backend.
@@ -138,8 +198,8 @@ export const registrationService = {
    * Submit registration to Firestore
    * Decoupled from Google Sheets to handle 100k+ concurrent users.
    */
-  submitRegistration: async (data: RegistrationPayload): Promise<{ success: boolean; message: string }> => {
-    const ticketId = `KQE-${Math.floor(100000 + Math.random() * 900000)}`;
+  submitRegistration: async (data: RegistrationPayload): Promise<{ success: boolean; message: string; ticketId: string }> => {
+    const ticketId = generateTicketId();
     const payload: RegistrationPayload = {
       ...data,
       email: data.email.toLowerCase(),
@@ -185,7 +245,7 @@ export const registrationService = {
         localStorage.setItem(userKey, JSON.stringify(userRegs));
       } catch {}
 
-      return { success: true, message: `Registration confirmed for ${data.eventTitle}! Ticket ID: ${ticketId}` };
+      return { success: true, message: `Registration confirmed for ${data.eventTitle}! Ticket ID: ${ticketId}`, ticketId };
     } catch (err: any) {
       console.error('Registration failed:', err);
       throw new Error(err.message || 'Failed to register. Please try again.');
@@ -195,8 +255,8 @@ export const registrationService = {
   /**
    * Save registration to Firestore and LocalStorage (used after successful payment)
    */
-  saveLocalRegistration: async (data: RegistrationPayload): Promise<void> => {
-    const ticketId = `KQE-${Math.floor(100000 + Math.random() * 900000)}`;
+  saveLocalRegistration: async (data: RegistrationPayload): Promise<string> => {
+    const ticketId = generateTicketId();
     const payload: RegistrationPayload = {
       ...data,
       email: data.email.toLowerCase(),
@@ -210,6 +270,7 @@ export const registrationService = {
       userRegs.unshift(payload);
       localStorage.setItem(userKey, JSON.stringify(userRegs));
     } catch {}
+    return ticketId;
   },
 
   /**

@@ -4,7 +4,8 @@ import {
   ChevronLeft, Calendar, Clock, MapPin, CheckCircle2,
   User, Mail, Phone, GraduationCap, Building, BookOpen, KeyRound, AlertCircle
 } from 'lucide-react';
-import { eventService, paymentService } from '../services';
+import { paymentService, type CouponValidationResponse } from '../services';
+import { eventCatalogService, getEventDurationLabel, isEventPriceValid } from '../services/eventCatalogService';
 import { registrationService, type RegistrationPayload } from '../services/registration';
 import type { Event } from '../types';
 import { Button, Badge, Skeleton, EmptyState } from '../components/ui';
@@ -42,8 +43,12 @@ const EventRegisterPage: React.FC = () => {
   const [college, setCollege] = useState(user?.college || '');
   const [branch, setBranch] = useState(user?.branch || '');
   const [couponCode, setCouponCode] = useState('');
-  const [couponVerified, setCouponVerified] = useState(false);
+  const [couponResult, setCouponResult] = useState<CouponValidationResponse | null>(null);
+  const [couponChecking, setCouponChecking] = useState(false);
   const [couponError, setCouponError] = useState('');
+  const [pendingOrderId, setPendingOrderId] = useState<string | null>(null);
+  const [verifyingPending, setVerifyingPending] = useState(false);
+  const [paidAmount, setPaidAmount] = useState<number | null>(null);
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [authError, setAuthError] = useState('');
@@ -65,7 +70,7 @@ const EventRegisterPage: React.FC = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     setLoading(true);
     if (eventId) {
-      eventService.getById(eventId).then((evt) => {
+      eventCatalogService.loadEventById(eventId).then((evt) => {
         if (evt) {
           setEvent(evt);
         }
@@ -149,15 +154,42 @@ const EventRegisterPage: React.FC = () => {
       couponCode: couponCode.trim(),
     };
 
+    const cacheConfirmedLocally = (confirmedTicketId: string) => {
+      try {
+        const userKey = `kqe_user_regs_${payload.email.toLowerCase()}`;
+        const userRegs: RegistrationPayload[] = JSON.parse(localStorage.getItem(userKey) || '[]');
+        const filtered = userRegs.filter((r) => r.eventId !== event.id);
+        filtered.unshift({
+          ...payload,
+          email: payload.email.toLowerCase(),
+          ticketId: confirmedTicketId,
+          timestamp: new Date().toISOString(),
+        });
+        localStorage.setItem(userKey, JSON.stringify(filtered));
+      } catch {
+        // Non-blocking cache update
+      }
+    };
+
     try {
       if (event.isPaid) {
-        // Check if a 100% OFF coupon is verified
-        if (couponVerified && couponCode.trim().toUpperCase() === 'KQEAG2K26') {
-          await registrationService.submitRegistration(payload);
-          const randomTicket = 'KQE-' + Math.floor(100000 + Math.random() * 900000);
-          setTicketId(randomTicket);
+        // If server already verified a 100%-off coupon, route through authoritative free registration API
+        if (couponResult?.valid && couponResult.isFree && couponResult.code) {
+          const result = await registrationService.submitFreeRegistrationServer({
+            ...payload,
+            couponCode: couponResult.code,
+          });
+          setTicketId(result.ticketId);
+          setPaidAmount(0);
           setSubmitting(false);
           setSubmitted(true);
+          return;
+        }
+
+        // Fail closed if paid event pricing is missing or invalid (never fall back to a hardcoded price)
+        if (!isEventPriceValid(event)) {
+          setAuthError('Payment configuration error: This event does not have a valid verified price configured. Payment was not initiated.');
+          setSubmitting(false);
           return;
         }
 
@@ -165,11 +197,28 @@ const EventRegisterPage: React.FC = () => {
           ? window.location.href
           : `https://kaizenqevents.click/events/${event.id}/register`;
 
-        // Handle Cashfree Payment Flow
+        // Handle server-authoritative Cashfree order creation
         const orderInfo = await paymentService.createOrder({
           ...payload,
           returnUrl,
         });
+
+        // Handle case where a 100%-off coupon was submitted directly without clicking Verify first
+        if (!orderInfo.requiresPayment && orderInfo.finalAmount === 0) {
+          const result = await registrationService.submitFreeRegistrationServer({
+            ...payload,
+            couponCode: orderInfo.couponCode || payload.couponCode,
+          });
+          setTicketId(result.ticketId);
+          setPaidAmount(0);
+          setSubmitting(false);
+          setSubmitted(true);
+          return;
+        }
+
+        if (!orderInfo.orderId || !orderInfo.paymentSessionId) {
+          throw new Error('Payment session could not be initialized. Please try again.');
+        }
 
         const cashfreeFactory = (window as unknown as {
           Cashfree?: (config: { mode: 'production' | 'sandbox' }) => {
@@ -188,7 +237,9 @@ const EventRegisterPage: React.FC = () => {
           throw new Error('Cashfree payment SDK failed to load. Please refresh and try again.');
         }
 
-        const cashfree = cashfreeFactory({ mode: 'production' });
+        const cashfreeMode: 'production' | 'sandbox' =
+          import.meta.env.VITE_CASHFREE_MODE === 'sandbox' ? 'sandbox' : 'production';
+        const cashfree = cashfreeFactory({ mode: cashfreeMode });
         const checkoutResult = await cashfree.checkout({
           paymentSessionId: orderInfo.paymentSessionId,
           redirectTarget: '_modal',
@@ -200,32 +251,33 @@ const EventRegisterPage: React.FC = () => {
           return;
         }
 
-        const verifyPayload = {
-          ...payload,
-          orderId: orderInfo.orderId,
-          amount: orderInfo.amount,
-        };
+        // Never trust the modal callback alone — verify payment server-side with Cashfree
+        const verified = await paymentService.verifyPayment(orderInfo.orderId);
 
-        await paymentService.verifyPayment(verifyPayload);
-
-        // Save to Firebase and Local Storage so it appears in the Dashboard immediately
-        try {
-          await registrationService.saveLocalRegistration(payload);
-        } catch {
-          // Ignore errors since payment verified
+        if (verified.status === 'paid') {
+          const confirmedTicketId = verified.ticketId || orderInfo.orderId;
+          cacheConfirmedLocally(confirmedTicketId);
+          setTicketId(confirmedTicketId);
+          setPaidAmount(verified.amountPaid ?? orderInfo.amount ?? null);
+          setPendingOrderId(null);
+          setSubmitting(false);
+          setSubmitted(true);
+          return;
         }
 
-        const randomTicket = 'KQE-' + Math.floor(100000 + Math.random() * 900000);
-        setTicketId(randomTicket);
+        if (verified.status === 'pending') {
+          setPendingOrderId(orderInfo.orderId);
+          setSubmitting(false);
+          return;
+        }
+
+        setAuthError(verified.message || 'Payment could not be confirmed. Please contact support with your Order ID.');
         setSubmitting(false);
-        setSubmitted(true);
-
       } else {
-        // Free Registration Flow
-        await registrationService.submitRegistration(payload);
-
-        const randomTicket = 'KQE-' + Math.floor(100000 + Math.random() * 900000);
-        setTicketId(randomTicket);
+        // Authoritative server-side Free Registration Flow
+        const result = await registrationService.submitFreeRegistrationServer(payload);
+        setTicketId(result.ticketId);
+        setPaidAmount(0);
         setSubmitting(false);
         setSubmitted(true);
       }
@@ -235,17 +287,55 @@ const EventRegisterPage: React.FC = () => {
     }
   };
 
-  const handleVerifyCoupon = () => {
+  const handleCheckPendingStatus = async () => {
+    if (!pendingOrderId) return;
+    setVerifyingPending(true);
+    setAuthError('');
+    try {
+      const verified = await paymentService.verifyPayment(pendingOrderId);
+      if (verified.status === 'paid') {
+        const confirmedTicketId = verified.ticketId || pendingOrderId;
+        setTicketId(confirmedTicketId);
+        setPaidAmount(verified.amountPaid ?? null);
+        setPendingOrderId(null);
+        setSubmitted(true);
+      } else if (verified.status === 'pending') {
+        setAuthError('Your payment is still being processed by the bank. Please check again in a few seconds.');
+      } else {
+        setPendingOrderId(null);
+        setAuthError(verified.message || 'Payment was not completed.');
+      }
+    } catch (err: any) {
+      setAuthError(err.message || 'Unable to check payment status right now.');
+    } finally {
+      setVerifyingPending(false);
+    }
+  };
+
+  const handleVerifyCoupon = async () => {
     setCouponError('');
+    setCouponResult(null);
+    if (!event) return;
     if (!couponCode.trim()) {
       setCouponError('Please enter a coupon code.');
       return;
     }
-    if (couponCode.trim().toUpperCase() === 'KQEAG2K26') {
-      setCouponVerified(true);
-    } else {
-      setCouponVerified(false);
-      setCouponError('Invalid coupon code.');
+    if (!user) {
+      setCouponError('Please sign in first to verify a coupon code.');
+      return;
+    }
+    setCouponChecking(true);
+    try {
+      const result = await paymentService.validateCoupon(event.id, couponCode.trim());
+      if (result.valid) {
+        setCouponResult(result);
+      } else {
+        setCouponError(result.reason || 'Invalid coupon code.');
+      }
+    } catch (err: any) {
+      setCouponError(err.message || 'Unable to verify coupon right now.');
+    } finally {
+      setCouponChecking(false);
     }
   };
 
@@ -288,15 +378,9 @@ const EventRegisterPage: React.FC = () => {
           <div className="space-y-1">
             <div className="flex items-center gap-2 flex-wrap">
               <Badge label={event.category} variant="blue" />
-              {event.id === 'evt-001' ? (
-                <span className="text-xs font-bold bg-[#FFF8E1] text-[#B78103] px-2.5 py-0.5 rounded-full border border-[#FFE082]">
-                  3 Days Bootcamp
-                </span>
-              ) : (
-                <span className="text-xs font-bold bg-[#E8F5E9] text-[#2E7D32] px-2.5 py-0.5 rounded-full border border-[#C8E6C9]">
-                  5 Days Bootcamp
-                </span>
-              )}
+              <span className="text-xs font-bold bg-[#E8F5E9] text-[#2E7D32] px-2.5 py-0.5 rounded-full border border-[#C8E6C9]">
+                {getEventDurationLabel(event)}
+              </span>
               <span className="text-xs font-semibold text-[#34A853] bg-[#E6F4EA] px-2.5 py-0.5 rounded-full">
                 Online Mode
               </span>
@@ -381,7 +465,7 @@ const EventRegisterPage: React.FC = () => {
               </div>
               <div className="pt-2 border-t border-[#E8EAED] flex items-center justify-between text-xs text-[#5F6368]">
                 <span>⏰ {event.time} – {event.endTime}</span>
-                <span>📍 {event.city}</span>
+                <span>{paidAmount !== null ? (paidAmount === 0 ? '🎟️ Free / 100% Off' : `💳 Paid ₹${paidAmount}`) : `📍 ${event.city}`}</span>
               </div>
             </div>
 
@@ -422,6 +506,36 @@ const EventRegisterPage: React.FC = () => {
               </Button>
               <Button variant="secondary" onClick={() => setSubmitted(false)}>
                 Register Another Attendee
+              </Button>
+            </div>
+          </div>
+        ) : pendingOrderId ? (
+          <div className="bg-white rounded-2xl border border-[#FFE082] p-8 text-center shadow-sm space-y-5">
+            <div className="w-16 h-16 bg-[#FFF8E1] text-[#B78103] rounded-full flex items-center justify-center mx-auto">
+              <Clock size={32} />
+            </div>
+            <div>
+              <h2 className="text-2xl font-bold text-[#1A1A2E]">Payment Processing</h2>
+              <p className="text-sm text-[#5F6368] mt-1">
+                We are waiting for final confirmation from Cashfree for Order ID{' '}
+                <span className="font-mono font-semibold text-[#1A1A2E]">{pendingOrderId}</span>.
+              </p>
+            </div>
+            {authError && (
+              <div className="p-3 rounded-xl text-xs bg-[#FFEBEE] text-[#C62828] border border-[#FFCDD2] max-w-md mx-auto">
+                {authError}
+              </div>
+            )}
+            <div className="flex flex-wrap justify-center gap-3">
+              <Button
+                variant="primary"
+                loading={verifyingPending}
+                onClick={handleCheckPendingStatus}
+              >
+                Check Payment Status
+              </Button>
+              <Button variant="secondary" onClick={() => navigate('/dashboard')}>
+                Go to Dashboard
               </Button>
             </div>
           </div>
@@ -667,14 +781,20 @@ const EventRegisterPage: React.FC = () => {
                             value={couponCode}
                             onChange={(e) => {
                               setCouponCode(e.target.value.toUpperCase());
-                              setCouponVerified(false);
+                              setCouponResult(null);
                               setCouponError('');
                             }}
                             placeholder="Enter coupon code if you have one"
                             className="w-full pl-10 pr-4 py-2.5 bg-[#F8F9FA] border border-[#E8EAED] rounded-xl text-sm font-bold text-[#1A1A2E] placeholder-[#9AA0A6] focus:outline-none focus:border-[#34A853] focus:ring-2 focus:ring-[#34A853]/15 transition-all uppercase"
                           />
                         </div>
-                        <Button type="button" variant="secondary" onClick={handleVerifyCoupon}>
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          loading={couponChecking}
+                          disabled={couponChecking}
+                          onClick={handleVerifyCoupon}
+                        >
                           Verify
                         </Button>
                       </div>
@@ -683,9 +803,12 @@ const EventRegisterPage: React.FC = () => {
                           <AlertCircle size={14} /> {couponError}
                         </p>
                       )}
-                      {couponVerified && (
+                      {couponResult?.valid && (
                         <p className="text-xs text-[#34A853] font-bold mt-1.5 flex items-center gap-1">
-                          <CheckCircle2 size={14} /> Verified Successfully! Registration is free. Click "Submit Registration" to join.
+                          <CheckCircle2 size={14} />{' '}
+                          {couponResult.isFree
+                            ? 'Coupon verified! Registration is free (100% off). Click "Submit Registration" to join.'
+                            : `Coupon applied! Discount ₹${couponResult.discountAmount} — Payable amount: ₹${couponResult.finalAmount} (was ₹${couponResult.originalAmount}).`}
                         </p>
                       )}
                     </div>

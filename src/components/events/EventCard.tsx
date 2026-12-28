@@ -1,11 +1,16 @@
 import React from 'react';
 import { useNavigate } from 'react-router-dom';
-import { MapPin, Calendar, Clock, ArrowRight } from 'lucide-react';
+import { MapPin, Calendar, Clock, ArrowRight, Globe, Users, AlertTriangle } from 'lucide-react';
 import type { Event } from '../../types';
 import { Badge, StatusBadge, Button } from '../ui';
-import { formatDateRange, truncate } from '../../utils';
-import { cn } from '../../utils';
+import { formatDateRange, truncate, cn } from '../../utils';
 import { useAuth } from '../../context/AuthContext';
+import {
+  getEventDurationLabel,
+  getEventMode,
+  getEventType,
+  isEventPriceValid,
+} from '../../services/eventCatalogService';
 
 interface EventCardProps {
   event: Event;
@@ -30,9 +35,23 @@ export const EventCard: React.FC<EventCardProps> = ({ event, className }) => {
   };
 
   const badgeColor = categoryColorMap[event.category] || 'blue';
+  const eventType = getEventType(event);
+  const eventMode = getEventMode(event);
+  const durationLabel = getEventDurationLabel(event);
+  const priceValid = isEventPriceValid(event);
+  const isClosed = event.status === 'Closed';
+  const isHackathon = eventType === 'hackathon';
+  const registerDisabled = isClosed || (event.isPaid && !priceValid);
+
+  const modeConfig = {
+    online: { label: 'Online', className: 'bg-[#E8F5E9] text-[#2E7D32] border-[#C8E6C9]' },
+    offline: { label: 'In-Person', className: 'bg-[#EBF3FF] text-[#1D4ED8] border-[#BFDBFE]' },
+    hybrid: { label: 'Hybrid', className: 'bg-[#FFF8E1] text-[#B78103] border-[#FFE082]' },
+  }[eventMode];
 
   const handleJoinBootcamp = (e: React.MouseEvent) => {
     e.stopPropagation();
+    if (registerDisabled) return;
     if (!isLoggedIn) {
       openAuthModal('login', `/events/${event.id}/register`);
       return;
@@ -40,56 +59,81 @@ export const EventCard: React.FC<EventCardProps> = ({ event, className }) => {
     navigate(`/events/${event.id}/register`);
   };
 
+  const ctaLabel = isClosed
+    ? 'Closed'
+    : event.isPaid && !priceValid
+    ? 'Unavailable'
+    : event.status === 'Waitlist'
+    ? 'Join Waitlist'
+    : event.status === 'Coming Soon'
+    ? 'View Details'
+    : event.isPaid
+    ? 'Register Now'
+    : isHackathon
+    ? 'Register Team'
+    : 'Register Free';
+
   return (
     <article
       className={cn(
         'bg-white border border-[#E8EAED] rounded-2xl overflow-hidden card-hover flex flex-col',
         className
       )}
-      aria-label={`Event: ${event.title}`}
+      aria-label={`${isHackathon ? 'Hackathon' : 'Event'}: ${event.title}`}
     >
-      {/* Event image */}
-      <div
-        className="relative overflow-hidden aspect-[16/9] cursor-pointer"
+      {/* Event Banner */}
+      <button
+        type="button"
         onClick={() => navigate(`/events/${event.id}`)}
+        className="relative overflow-hidden aspect-[16/9] w-full text-left cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4285F4] bg-[#F1F3F4]"
+        aria-label={`View details for ${event.title}`}
       >
         <img
-          src={event.imageUrl}
-          alt={event.title}
+          src={event.bannerUrl || event.imageUrl}
+          alt={`${event.title} banner`}
           width="480"
           height="270"
           className="w-full h-full object-cover transition-transform duration-300 hover:scale-105"
           loading="lazy"
           decoding="async"
         />
-        {/* Status badge on image */}
+        {/* Type badge (Hackathon) on top-left */}
+        {isHackathon && (
+          <div className="absolute top-3 left-3">
+            <span className="inline-flex items-center gap-1 text-[11px] font-bold bg-[#0F172A]/90 text-white px-2.5 py-1 rounded-full shadow-sm">
+              Hackathon
+            </span>
+          </div>
+        )}
+        {/* Status badge on top-right */}
         <div className="absolute top-3 right-3">
           <StatusBadge status={event.status} />
         </div>
-      </div>
+      </button>
 
       {/* Card body */}
       <div className="p-5 flex flex-col flex-1 gap-3">
-        {/* Category & Duration */}
+        {/* Category, Duration & Mode */}
         <div className="flex items-center gap-2 flex-wrap">
           <Badge label={event.category} variant={badgeColor} />
-          {event.id === 'evt-001' ? (
-            <span className="text-[10px] font-bold bg-[#FFF8E1] text-[#B78103] px-2 py-0.5 rounded-md border border-[#FFE082]">
-              3 Days Bootcamp
-            </span>
-          ) : (
-            <span className="text-[10px] font-bold bg-[#E8F5E9] text-[#2E7D32] px-2 py-0.5 rounded-md border border-[#C8E6C9]">
-              5 Days Bootcamp
-            </span>
-          )}
+          <span className="text-[10px] font-bold bg-[#F8F9FA] text-[#5F6368] px-2 py-0.5 rounded-md border border-[#E8EAED]">
+            {durationLabel}
+          </span>
+          <span className={cn('inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-md border', modeConfig.className)}>
+            {eventMode === 'online' ? <Globe size={10} /> : <MapPin size={10} />}
+            {modeConfig.label}
+          </span>
         </div>
 
         {/* Title */}
-        <h3
-          className="text-base font-bold text-[#1A1A2E] leading-snug line-clamp-2 cursor-pointer hover:text-[#4285F4] transition-colors"
-          onClick={() => navigate(`/events/${event.id}`)}
-        >
-          {event.title}
+        <h3 className="text-base font-bold text-[#1A1A2E] leading-snug line-clamp-2">
+          <button
+            type="button"
+            onClick={() => navigate(`/events/${event.id}`)}
+            className="text-left hover:text-[#4285F4] transition-colors cursor-pointer"
+          >
+            {event.title}
+          </button>
         </h3>
 
         {/* Short description */}
@@ -97,39 +141,72 @@ export const EventCard: React.FC<EventCardProps> = ({ event, className }) => {
           {truncate(event.shortDescription, 100)}
         </p>
 
-        {/* Instructor info if available */}
-        {event.speakers && event.speakers.length > 0 && (
+        {/* Instructor or Hackathon Team Config */}
+        {isHackathon && event.hackathonConfig ? (
+          <div className="flex items-center gap-2 pt-1 border-t border-[#F1F3F4] text-xs text-[#5F6368]">
+            <Users size={13} className="text-[#4285F4] shrink-0" />
+            <span className="font-semibold text-[#1A1A2E]">
+              Team: {event.hackathonConfig.minTeamSize}–{event.hackathonConfig.maxTeamSize} members
+            </span>
+            {event.hackathonConfig.prizePool && (
+              <span className="ml-auto font-bold text-[#D97706]">{event.hackathonConfig.prizePool}</span>
+            )}
+          </div>
+        ) : event.speakers && event.speakers.length > 0 ? (
           <div className="flex items-center gap-2 pt-1 border-t border-[#F1F3F4] text-xs">
             <span className="text-[#9AA0A6] font-medium">Instructor:</span>
-            <span className="font-bold text-[#1A1A2E]">{event.speakers[0].name}</span>
+            <span className="font-bold text-[#1A1A2E] truncate">{event.speakers[0].name}</span>
           </div>
-        )}
+        ) : null}
 
         {/* Meta info */}
         <div className="space-y-1.5 text-xs text-[#5F6368]">
           <div className="flex items-center gap-1.5">
-            <MapPin size={12} className="shrink-0 text-[#34A853]" />
-            <span className="font-semibold text-[#2E7D32]">Online Live Workshop (Google Meet / Zoom)</span>
+            {eventMode === 'online' ? (
+              <Globe size={12} className="shrink-0 text-[#34A853]" />
+            ) : (
+              <MapPin size={12} className="shrink-0 text-[#4285F4]" />
+            )}
+            <span className="font-medium text-[#1A1A2E] truncate">
+              {eventMode === 'online'
+                ? 'Online Live Session'
+                : [event.city, event.state].filter(Boolean).join(', ')}
+            </span>
           </div>
-          <div className="flex items-center gap-1.5">
-            <Calendar size={12} className="shrink-0 text-[#4285F4]" />
-            <span className="font-medium text-[#1A1A2E]">{formatDateRange(event.date, event.endDate)}</span>
-          </div>
-          <div className="flex items-center gap-1.5">
-            <Clock size={12} className="shrink-0 text-[#EA4335]" />
-            <span>Evening {event.time}{event.endTime ? ` – ${event.endTime}` : ''}</span>
-          </div>
+          {event.date && (
+            <div className="flex items-center gap-1.5">
+              <Calendar size={12} className="shrink-0 text-[#4285F4]" />
+              <span className="font-medium text-[#1A1A2E]">{formatDateRange(event.date, event.endDate)}</span>
+            </div>
+          )}
+          {event.time && (
+            <div className="flex items-center gap-1.5">
+              <Clock size={12} className="shrink-0 text-[#EA4335]" />
+              <span>{event.time}{event.endTime ? ` – ${event.endTime}` : ''}</span>
+            </div>
+          )}
         </div>
 
         {/* Pricing */}
-        {event.isPaid && event.price !== undefined && (
-          <div className="flex items-center gap-2 pt-2">
-            <span className="text-lg font-bold text-[#1A1A2E]">₹{event.price}</span>
-            {event.originalPrice && (
-              <span className="text-sm font-medium text-[#9AA0A6] line-through">₹{event.originalPrice}</span>
-            )}
-          </div>
-        )}
+        <div className="pt-1">
+          {event.isPaid ? (
+            priceValid ? (
+              <div className="flex items-center gap-2">
+                <span className="text-lg font-bold text-[#1A1A2E]">₹{event.price}</span>
+                {event.originalPrice && event.originalPrice > (event.price || 0) && (
+                  <span className="text-sm font-medium text-[#9AA0A6] line-through">₹{event.originalPrice}</span>
+                )}
+              </div>
+            ) : (
+              <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#C62828] bg-[#FFEBEE] border border-[#FFCDD2] px-2.5 py-1 rounded-lg">
+                <AlertTriangle size={12} />
+                Pricing not configured
+              </div>
+            )
+          ) : (
+            <span className="text-xs font-bold text-[#2E7D32]">Free Entry</span>
+          )}
+        </div>
 
         {/* CTAs */}
         <div className="pt-2 border-t border-[#F1F3F4] flex items-center gap-2 mt-auto">
@@ -143,14 +220,15 @@ export const EventCard: React.FC<EventCardProps> = ({ event, className }) => {
             Details
           </Button>
           <Button
-            variant="primary"
+            variant={registerDisabled ? 'secondary' : 'primary'}
             size="sm"
-            onClick={handleJoinBootcamp}
+            disabled={registerDisabled}
+            onClick={event.status === 'Coming Soon' ? () => navigate(`/events/${event.id}`) : handleJoinBootcamp}
             id={`join-event-${event.id}`}
             className="flex-1 text-xs font-bold"
-            rightIcon={<ArrowRight size={13} />}
+            rightIcon={!registerDisabled ? <ArrowRight size={13} /> : undefined}
           >
-            {event.isPaid ? 'Enroll Now' : 'Join Bootcamp'}
+            {ctaLabel}
           </Button>
         </div>
       </div>

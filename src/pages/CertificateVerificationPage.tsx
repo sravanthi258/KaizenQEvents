@@ -71,16 +71,14 @@ export const CertificateVerificationPage: React.FC = () => {
   const [copiedLink, setCopiedLink] = useState<boolean>(false);
   const [copiedId, setCopiedId] = useState<boolean>(false);
 
-  // Sync manual input with query param when query param changes
-  const prevCertParamRef = React.useRef(certIdParam);
-  useEffect(() => {
-    if (certIdParam !== prevCertParamRef.current) {
-      prevCertParamRef.current = certIdParam;
-      if (certIdParam) {
-        setManualCertId(certIdParam);
-      }
+  // Sync manual input with query param during render when query param changes
+  const [prevCertParam, setPrevCertParam] = useState(certIdParam);
+  if (certIdParam !== prevCertParam) {
+    setPrevCertParam(certIdParam);
+    if (certIdParam) {
+      setManualCertId(certIdParam);
     }
-  }, [certIdParam]);
+  }
 
   // Execute verification query
   useEffect(() => {

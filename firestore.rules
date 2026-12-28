@@ -1,0 +1,199 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // =========================================================================
+    // KaizenQ Events — Hardened Phase 1 Firestore Security Rules (LOCAL ONLY)
+    // DO NOT DEPLOY until compared against live Firebase Console rules.
+    // =========================================================================
+
+    // --- Helper Functions ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    // Trusted Admin SDK custom claims only (never trust role fields inside Firestore docs)
+    function isAdmin() {
+      return isSignedIn() && (
+        request.auth.token.admin == true ||
+        request.auth.token.role == 'admin'
+      );
+    }
+
+    function isOrganizerOrAdmin() {
+      return isAdmin() || (
+        isSignedIn() && request.auth.token.role == 'organizer'
+      );
+    }
+
+    // Paid events must declare a numeric price strictly greater than 0.
+    function isValidPriceConfig(data) {
+      return !('isPaid' in data)
+        || data.isPaid == false
+        || (data.isPaid == true && ('price' in data) && data.price is number && data.price > 0);
+    }
+
+    function isValidEventDoc(eventId) {
+      return exists(/databases/$(database)/documents/events/$(eventId));
+    }
+
+    function getEventData(eventId) {
+      return get(/databases/$(database)/documents/events/$(eventId)).data;
+    }
+
+    // --- 1. User Profiles (`users/{uid}`) ---
+    // Owners can read/create/update ONLY safe profile fields; cannot self-assign admin/role.
+    match /users/{uid} {
+      allow read: if isOwner(uid) || isAdmin();
+
+      allow create: if isOwner(uid)
+        && request.resource.data.uid == uid
+        && request.resource.data.keys().hasOnly([
+          'uid', 'displayName', 'email', 'photoURL', 'authProvider',
+          'phone', 'college', 'branch', 'year', 'createdAt', 'updatedAt'
+        ]);
+
+      allow update: if isOwner(uid)
+        && request.resource.data.uid == resource.data.uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'displayName', 'photoURL', 'phone', 'college', 'branch', 'year', 'updatedAt'
+        ]);
+
+      allow delete: if isAdmin();
+    }
+
+    // --- 2. Events & Hackathons (`events/{eventId}`) ---
+    // Public users can read ONLY published events; admins/organizers can read drafts.
+    // All writes strictly restricted to admins with explicit boolean `published` & valid price.
+    match /events/{eventId} {
+      allow read: if resource.data.published == true || isOrganizerOrAdmin();
+
+      allow create, update: if isAdmin()
+        && request.resource.data.published is bool
+        && isValidPriceConfig(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    // --- 3. Coupons (`coupons/{code}`) ---
+    // Completely hidden from students/clients; validated server-side via Vercel /api/* Admin SDK.
+    match /coupons/{code} {
+      allow read, write: if isAdmin();
+    }
+
+    // --- 4. Registrations (`registrations/{regId}`) ---
+    // Legacy documents (without `uid`) are preserved and restricted to admins/organizers.
+    // New documents use deterministic ID `{eventId}_{uid}` and verify event existence,
+    // published/open status, and prevent forging `free` registrations for paid events.
+    match /registrations/{regId} {
+      allow read: if isOrganizerOrAdmin() || (
+        isSignedIn() &&
+        'uid' in resource.data &&
+        resource.data.uid == request.auth.uid
+      );
+
+      allow create: if isSignedIn()
+        && regId == request.resource.data.eventId + '_' + request.auth.uid
+        && request.resource.data.uid == request.auth.uid
+        && isValidEventDoc(request.resource.data.eventId)
+        && getEventData(request.resource.data.eventId).published == true
+        && getEventData(request.resource.data.eventId).status == 'Open'
+        && (
+          (request.resource.data.paymentStatus == 'free'
+            && request.resource.data.status in ['confirmed', 'waitlisted']
+            && (!('isPaid' in getEventData(request.resource.data.eventId))
+                || getEventData(request.resource.data.eventId).isPaid == false))
+          || (request.resource.data.paymentStatus == 'pending'
+            && request.resource.data.status == 'pending'
+            && getEventData(request.resource.data.eventId).isPaid == true)
+        );
+
+      // Owners may update ONLY safe contact/academic fields.
+      // status, paymentStatus, ticketId, eventId, uid, amount, and teamId are immutable from client.
+      allow update: if isAdmin() || (
+        isSignedIn()
+        && 'uid' in resource.data
+        && resource.data.uid == request.auth.uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'fullName', 'phone', 'year', 'college', 'branch', 'updatedAt'
+        ])
+      );
+
+      allow delete: if isAdmin();
+    }
+
+    // --- 5. Hackathon Teams (`teams/{teamId}`) ---
+    // All team mutations run strictly server-side via Vercel `/api/teams/*` Admin SDK
+    // transactions so invite verification, team-size caps, and 1-team-per-event locks
+    // cannot be bypassed from the browser.
+    match /teams/{teamId} {
+      allow read: if isOrganizerOrAdmin() || (
+        isSignedIn() && request.auth.uid in resource.data.memberUids
+      );
+      allow create, update, delete: if false;
+    }
+
+    // --- 6. Team Invite Code Index (`teamInvites/{inviteCode}`) ---
+    // Strictly server-only writes; readable only by admins/organizers or owning leader.
+    match /teamInvites/{inviteCode} {
+      allow read: if isOrganizerOrAdmin() || (
+        isSignedIn() && resource.data.leaderUid == request.auth.uid
+      );
+      allow create, update, delete: if false;
+    }
+
+    // --- 7. Team Membership Uniqueness Lock (`teamMemberships/{eventId}_{uid}`) ---
+    // Strictly server-only writes; enforces at most 1 team per user per hackathon.
+    match /teamMemberships/{membershipId} {
+      allow read: if isOrganizerOrAdmin() || (
+        isSignedIn() && resource.data.uid == request.auth.uid
+      );
+      allow create, update, delete: if false;
+    }
+
+    // --- 8. Hackathon Project Submissions (`submissions/{eventId}_{teamId}`) ---
+    // Strictly server-only writes via `/api/hackathons/submit`; readable by team members or organizers/admins.
+    match /submissions/{submissionId} {
+      allow read: if isOrganizerOrAdmin() || (
+        isSignedIn() && request.auth.uid in resource.data.memberUids
+      );
+      allow create, update, delete: if false;
+    }
+
+    // --- 9. Orders (`orders/{orderId}`) ---
+    // Server-only writes via Vercel `/api/payments/*` Admin SDK. Owners may read own orders only.
+    match /orders/{orderId} {
+      allow read: if isOrganizerOrAdmin() || (
+        isSignedIn() && resource.data.uid == request.auth.uid
+      );
+      allow create, update, delete: if false;
+    }
+
+    // --- 10. Webhook Idempotency Log (`webhookEvents/{eventKey}`) ---
+    // Strictly server-only writes; admins may inspect for reconciliation.
+    match /webhookEvents/{eventKey} {
+      allow read: if isAdmin();
+      allow create, update, delete: if false;
+    }
+
+    // --- 11. Legacy `admin_overrides/{docId}` ---
+    // Locked strictly to admins.
+    match /admin_overrides/{docId} {
+      allow read, write: if isAdmin();
+    }
+
+    // --- 12. Append-Only Audit Logs (`audit_logs/{logId}`) ---
+    match /audit_logs/{logId} {
+      allow read, create: if isAdmin();
+      allow update, delete: if false;
+    }
+
+    // --- 13. Default Deny ---
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

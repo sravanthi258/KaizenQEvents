@@ -7,11 +7,20 @@ interface VerifiedTicket {
   eventId: string;
   eventTitle: string;
   fullName: string;
-  email: string;
   ticketId: string;
-  status: string; // Active, Cancelled
-  timestamp?: string;
+  status: string;
+  admissionType: 'FREE' | 'PAID' | 'UNKNOWN';
+  issuedAt?: string | null;
 }
+
+const API_BASE_URL = (() => {
+  try {
+    const raw = import.meta.env.VITE_API_BASE_URL;
+    return typeof raw === 'string' ? raw.trim().replace(/\/+$/, '') : '';
+  } catch {
+    return '';
+  }
+})();
 
 export const VerifyPassPage: React.FC = () => {
   const { ticketId } = useParams<{ ticketId: string }>();
@@ -19,86 +28,138 @@ export const VerifyPassPage: React.FC = () => {
   const [ticket, setTicket] = useState<VerifiedTicket | null>(null);
 
   useEffect(() => {
+    let active = true;
+
     async function verifyTicket() {
       if (!ticketId) {
-        setLoading(false);
+        if (active) setLoading(false);
         return;
       }
 
+      const targetId = ticketId.trim().toUpperCase();
+      let foundTicket: VerifiedTicket | null = null;
+      let apiHandled = false;
+
+      // 1. Primary secure path: redacted server-side API (no PII exposed)
       try {
-        const targetId = ticketId.trim().toUpperCase();
-        
-        let foundTicket: VerifiedTicket | null = null;
-        
+        const res = await fetch(
+          `${API_BASE_URL}/api/passes/verify?ticketId=${encodeURIComponent(targetId)}`,
+          { method: 'GET', headers: { Accept: 'application/json' } }
+        );
+        const contentType = res.headers.get('content-type') || '';
+
+        if (contentType.includes('application/json')) {
+          if (res.status === 404 || res.status === 400) {
+            apiHandled = true;
+            foundTicket = null;
+          } else if (res.ok) {
+            const payload = (await res.json()) as {
+              found?: boolean;
+              pass?: {
+                ticketId: string;
+                eventId: string;
+                eventTitle: string;
+                fullName: string;
+                status: string;
+                admissionType?: 'FREE' | 'PAID' | 'UNKNOWN';
+                issuedAt?: string | null;
+              } | null;
+            };
+            apiHandled = true;
+            if (payload.found && payload.pass) {
+              foundTicket = {
+                ticketId: payload.pass.ticketId,
+                eventId: payload.pass.eventId,
+                eventTitle: payload.pass.eventTitle,
+                fullName: payload.pass.fullName,
+                status: payload.pass.status || 'CONFIRMED',
+                admissionType: payload.pass.admissionType || 'UNKNOWN',
+                issuedAt: payload.pass.issuedAt || null,
+              };
+            }
+          }
+        }
+      } catch {
+        // API unavailable (e.g., local `vite dev`) — fall back below
+      }
+
+      // 2. Fallback strictly when `/api/passes/verify` is unavailable (preserves existing behavior)
+      if (!apiHandled) {
         try {
           const { collection, query, where, getDocs } = await import('firebase/firestore');
           const { db } = await import('../services/firebase');
           const q = query(collection(db, 'registrations'), where('ticketId', '==', targetId));
           const snapshot = await getDocs(q);
-          
+
           if (!snapshot.empty) {
-            const docData = snapshot.docs[0].data();
+            const docData = snapshot.docs[0].data() as Record<string, unknown>;
+            const rawPay = typeof docData.paymentStatus === 'string' ? docData.paymentStatus.toLowerCase() : '';
             foundTicket = {
-              eventId: docData.eventId || '',
-              eventTitle: docData.eventTitle || 'Tech Event',
-              fullName: docData.fullName || 'Student',
-              email: docData.email || '',
-              ticketId: docData.ticketId,
-              status: docData.status || 'CONFIRMED',
-              timestamp: docData.timestamp
+              eventId: typeof docData.eventId === 'string' ? docData.eventId : '',
+              eventTitle: typeof docData.eventTitle === 'string' ? docData.eventTitle : 'Tech Event',
+              fullName: typeof docData.fullName === 'string' ? docData.fullName : 'Student',
+              ticketId: typeof docData.ticketId === 'string' ? docData.ticketId : targetId,
+              status: typeof docData.status === 'string' ? docData.status : 'CONFIRMED',
+              admissionType: rawPay === 'paid' ? 'PAID' : rawPay === 'free' ? 'FREE' : 'UNKNOWN',
+              issuedAt: typeof docData.timestamp === 'string' ? docData.timestamp : null,
             };
           }
         } catch (fbErr) {
-          console.warn("Firestore search failed or was blocked by rules.", fbErr);
+          console.warn('Firestore search failed or was blocked by rules.', fbErr);
         }
 
-        // Fallback to Google Sheets if not found in Firestore
         if (!foundTicket) {
-          const { GoogleSheetsService } = await import('../services/googleSheetsService');
-          const data = await GoogleSheetsService.getAllDashboardData();
-          
-          const searchInSheet = (sheetData: any[], eventId: string, eventTitle: string) => {
-            for (const row of sheetData) {
-              const ticketKey = Object.keys(row).find(k => k.toLowerCase().includes('ticket'));
-              if (ticketKey && row[ticketKey]?.trim().toUpperCase() === targetId) {
-                const emailKey = Object.keys(row).find(k => k.toLowerCase().includes('email'));
-                return {
-                  eventId,
-                  eventTitle,
-                  fullName: row['Full Name'] || row['Name'] || 'Student',
-                  email: emailKey ? row[emailKey] : '',
-                  ticketId: targetId,
-                  status: row['Status'] || 'CONFIRMED',
-                  timestamp: row['Timestamp']
-                } as VerifiedTicket;
+          try {
+            const { GoogleSheetsService } = await import('../services/googleSheetsService');
+            const data = await GoogleSheetsService.getAllDashboardData();
+
+            const searchInSheet = (sheetData: Record<string, string | undefined>[], eventId: string, eventTitle: string, defaultAdmission: VerifiedTicket['admissionType']): VerifiedTicket | null => {
+              for (const row of sheetData) {
+                const ticketKey = Object.keys(row).find((k) => k.toLowerCase().includes('ticket'));
+                if (ticketKey && row[ticketKey]?.trim().toUpperCase() === targetId) {
+                  return {
+                    eventId,
+                    eventTitle,
+                    fullName: row['Full Name'] || row['Name'] || 'Student',
+                    ticketId: targetId,
+                    status: row['Status'] || 'CONFIRMED',
+                    admissionType: defaultAdmission,
+                    issuedAt: row['Timestamp'] || null,
+                  };
+                }
               }
-            }
-            return null;
-          };
+              return null;
+            };
 
-          foundTicket = 
-            searchInSheet(data.genAI, 'GENERATIVE AI', 'Generative AI Masterclass') ||
-            searchInSheet(data.pythonAI, 'PYTHON', 'Python with AI Bootcamp') ||
-            searchInSheet(data.gitGitHub, 'GITHUB', 'Git & GitHub Bootcamp') ||
-            searchInSheet(data.javaAI, 'JAVA', 'Java with AI Bootcamp');
+            foundTicket =
+              searchInSheet(data.agenticAI || [], 'AGENTIC_AI', 'Generative AI + Agentic AI Engineering', 'UNKNOWN') ||
+              searchInSheet(data.genAI, 'GENERATIVE AI', 'Generative AI Masterclass', 'FREE') ||
+              searchInSheet(data.pythonAI, 'PYTHON', 'Python with AI Bootcamp', 'FREE') ||
+              searchInSheet(data.gitGitHub, 'GITHUB', 'Git & GitHub Bootcamp', 'FREE') ||
+              searchInSheet(data.javaAI, 'JAVA', 'Java with AI Bootcamp', 'FREE');
+          } catch (sheetErr) {
+            console.warn('Fallback pass lookup failed:', sheetErr);
+          }
         }
+      }
 
+      if (active) {
         setTicket(foundTicket);
-      } catch (err) {
-        console.error('Verification error:', err);
-      } finally {
         setLoading(false);
       }
     }
 
-    verifyTicket();
+    void verifyTicket();
+    return () => {
+      active = false;
+    };
   }, [ticketId]);
 
   if (loading) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-gray-50">
         <div className="flex flex-col items-center">
-          <div className="w-12 h-12 border-4 border-blue-500 border-t-transparent rounded-full animate-spin mb-4"></div>
+          <div className="w-12 h-12 border-4 border-blue-500 border-t-transparent rounded-full animate-spin mb-4" />
           <p className="text-gray-600 font-medium">Verifying Pass...</p>
         </div>
       </div>
@@ -108,14 +169,14 @@ export const VerifyPassPage: React.FC = () => {
   return (
     <div className="min-h-screen bg-gray-50 py-12 px-4 sm:px-6 lg:px-8">
       <SEO title="Verify Event Pass" noindex={true} description="Event Pass Verification" />
-      
+
       <div className="max-w-xl mx-auto">
         <div className="text-center mb-8">
           <Link to="/" className="inline-block">
             <div className="flex items-center justify-center mb-2">
-              <img 
-                src="https://res.cloudinary.com/dwv8kc9vb/image/upload/v1788465282/KAIZEN_Q_EVENTS_kxjtz4.png" 
-                alt="Kaizen Q Events Logo" 
+              <img
+                src="https://res.cloudinary.com/dwv8kc9vb/image/upload/v1788465282/KAIZEN_Q_EVENTS_kxjtz4.png"
+                alt="Kaizen Q Events Logo"
                 className="h-16 sm:h-20 object-contain"
               />
             </div>
@@ -170,13 +231,19 @@ export const VerifyPassPage: React.FC = () => {
                 </div>
                 <div>
                   <p className="text-sm font-bold text-gray-400 uppercase tracking-wider mb-1">Admission</p>
-                  <p className="text-lg font-semibold text-green-600">FREE</p>
+                  <p className={`text-lg font-semibold ${ticket.admissionType === 'PAID' ? 'text-blue-600' : 'text-green-600'}`}>
+                    {ticket.admissionType === 'PAID'
+                      ? 'PAID'
+                      : ticket.admissionType === 'FREE'
+                      ? 'FREE'
+                      : 'VERIFIED'}
+                  </p>
                 </div>
               </div>
             </div>
           )}
         </div>
-        
+
         <div className="mt-8 text-center">
           <Link to="/" className="inline-flex items-center gap-2 text-blue-600 hover:text-blue-700 font-medium">
             <ArrowLeft size={16} /> Return to Kaizen Q Events

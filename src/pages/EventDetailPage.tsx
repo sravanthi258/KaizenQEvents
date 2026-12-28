@@ -5,8 +5,12 @@ import {
   ChevronLeft, Users, MessageCircle, ThumbsUp, CheckCircle2,
   BookOpen, Gift, User2, Building2, HelpCircle
 } from 'lucide-react';
-import { eventService } from '../services';
-import { registrationService } from '../services/registration';
+import {
+  eventCatalogService,
+  getEventMode,
+  getEventType,
+  isEventPriceValid,
+} from '../services/eventCatalogService';
 import type { Event, ScheduleItem as ScheduleItemType, Discussion } from '../types';
 import {
   Button, Badge, StatusBadge, Avatar, Divider, Skeleton, EmptyState
@@ -145,21 +149,22 @@ const EventDetailPage: React.FC = () => {
   const stickyRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    setLoading(true);
-    setNotFound(false);
-    eventService.getById(eventId || '').then((evt) => {
+    let active = true;
+    eventCatalogService.loadEventById(eventId || '').then((evt) => {
+      if (!active) return;
       if (!evt) {
         setNotFound(true);
-        setLoading(false);
+        setEvent(null);
       } else {
         setEvent(evt);
-        registrationService.getRegistrationsForEvent(evt.id).then(() => {
-          setLoading(false);
-        });
+        setNotFound(false);
       }
+      setLoading(false);
     });
     window.scrollTo({ top: 0 });
+    return () => {
+      active = false;
+    };
   }, [eventId]);
 
   const handleRegister = () => {
@@ -185,38 +190,71 @@ const EventDetailPage: React.FC = () => {
 
   if (!event) return null;
 
+  const priceValid = isEventPriceValid(event);
+  const registerDisabled = event.status === 'Closed' || (event.isPaid && !priceValid);
+
   const renderRegisterButton = (fullWidth?: boolean, large?: boolean) => (
     <Button
-      variant="primary"
+      variant={registerDisabled ? 'secondary' : 'primary'}
       size={large ? 'lg' : 'md'}
       fullWidth={fullWidth}
-      disabled={event.status === 'Closed'}
+      disabled={registerDisabled}
       onClick={handleRegister}
       id="register-now-btn"
     >
       {event.status === 'Closed'
         ? 'Registration Closed'
+        : event.isPaid && !priceValid
+        ? 'Pricing Unavailable'
         : event.status === 'Waitlist'
         ? 'Join Waitlist'
         : (event.isPaid ? 'Enroll Now' : 'Get Tickets')}
     </Button>
   );
 
+  const eventMode = getEventMode(event);
+  const attendanceModeSchema =
+    eventMode === 'online'
+      ? 'https://schema.org/OnlineEventAttendanceMode'
+      : eventMode === 'hybrid'
+      ? 'https://schema.org/MixedEventAttendanceMode'
+      : 'https://schema.org/OfflineEventAttendanceMode';
+
   const eventSchema = {
     "@context": "https://schema.org",
     "@type": "Event",
     "name": event.title,
     "description": event.description || `Join us for ${event.title} in ${event.city}.`,
-    "startDate": new Date(event.date).toISOString(),
-    "endDate": new Date(event.endDate || event.date).toISOString(),
-    "eventStatus": event.status === 'Closed' ? "https://schema.org/EventCancelled" : "https://schema.org/EventScheduled",
-    "eventAttendanceMode": "https://schema.org/OfflineEventAttendanceMode",
-    "location": {
-      "@type": "Place",
-      "name": event.venue?.name || event.city,
-      "address": event.venue?.address || event.city
-    },
-    "image": event.bannerUrl,
+    "startDate": event.date && Number.isFinite(Date.parse(event.date)) ? new Date(event.date).toISOString() : undefined,
+    "endDate": (event.endDate || event.date) && Number.isFinite(Date.parse(event.endDate || event.date)) ? new Date(event.endDate || event.date).toISOString() : undefined,
+    "eventStatus": "https://schema.org/EventScheduled",
+    "eventAttendanceMode": attendanceModeSchema,
+    "location":
+      eventMode === 'online'
+        ? {
+            "@type": "VirtualLocation",
+            "url": `https://kaizenqevents.click/events/${event.id}`
+          }
+        : {
+            "@type": "Place",
+            "name": event.venue?.name || event.city,
+            "address": event.venue?.address || event.city
+          },
+    "image": event.bannerUrl || event.imageUrl,
+    ...(priceValid
+      ? {
+          "offers": {
+            "@type": "Offer",
+            "price": event.isPaid ? event.price : 0,
+            "priceCurrency": "INR",
+            "availability":
+              event.status === 'Open'
+                ? "https://schema.org/InStock"
+                : "https://schema.org/SoldOut",
+            "url": `https://kaizenqevents.click/events/${event.id}/register`
+          }
+        }
+      : {}),
     "organizer": {
       "@type": "Organization",
       "name": "Kaizen Q Events",
@@ -589,6 +627,18 @@ const EventDetailPage: React.FC = () => {
                 )}
 
                 {renderRegisterButton(true, true)}
+
+                {getEventType(event) === 'hackathon' && (
+                  <Button
+                    variant="outline"
+                    size="md"
+                    fullWidth
+                    className="mt-2.5"
+                    onClick={() => navigate(`/events/${event.id}/team`)}
+                  >
+                    <Users size={15} className="mr-1.5" /> Team Workspace
+                  </Button>
+                )}
 
                 <div className="mt-4 space-y-2 text-sm text-[#5F6368]">
                   <div className="flex items-center gap-2">

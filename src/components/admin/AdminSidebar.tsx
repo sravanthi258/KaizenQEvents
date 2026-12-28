@@ -8,6 +8,7 @@ import {
   GitBranch, 
   Coffee, 
   BarChart3, 
+  CalendarPlus,
   Settings, 
   LogOut,
   X
@@ -20,11 +21,11 @@ interface AdminSidebarProps {
 }
 
 export const AdminSidebar: React.FC<AdminSidebarProps> = ({ isOpen, setIsOpen }) => {
-  const { logout, adminName } = useAdminAuth();
+  const { logout, adminName, role, isAdmin } = useAdminAuth();
 
   const navItems = [
     { name: 'Dashboard', path: '/admin/dashboard', icon: LayoutDashboard },
-    { name: 'Login Activity', path: '/admin/logins', icon: LogIn },
+    ...(isAdmin ? [{ name: 'Login Activity', path: '/admin/logins', icon: LogIn }] : []),
     { type: 'divider', name: 'BootCamps' },
     { name: 'Generative AI', path: '/admin/generative-ai', icon: Bot },
     { name: 'Python with AI', path: '/admin/python-ai', icon: TerminalSquare },
@@ -32,8 +33,9 @@ export const AdminSidebar: React.FC<AdminSidebarProps> = ({ isOpen, setIsOpen })
     { name: 'Java with AI', path: '/admin/java-ai', icon: Coffee },
     { name: 'Agentic AI', path: '/admin/agentic-ai', icon: Bot },
     { type: 'divider', name: 'Management' },
+    { name: 'Events & Moderation', path: '/admin/events', icon: CalendarPlus },
     { name: 'Analytics', path: '/admin/analytics', icon: BarChart3 },
-    { name: 'Settings', path: '/admin/settings', icon: Settings },
+    ...(isAdmin ? [{ name: 'Settings', path: '/admin/settings', icon: Settings }] : []),
   ];
 
   return (
@@ -106,8 +108,8 @@ export const AdminSidebar: React.FC<AdminSidebarProps> = ({ isOpen, setIsOpen })
               {adminName.charAt(0) || 'A'}
             </div>
             <div className="flex-1 min-w-0">
-              <p className="text-sm font-semibold text-gray-800 truncate">Admin Profile</p>
-              <p className="text-xs text-indigo-500/80 font-medium truncate">@{adminName}</p>
+              <p className="text-sm font-semibold text-gray-800 truncate">{adminName || 'Portal User'}</p>
+              <p className="text-xs text-indigo-500/80 font-medium uppercase truncate">{role}</p>
             </div>
           </div>
           <button 

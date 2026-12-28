@@ -4,7 +4,7 @@ import { useAdminAuth } from '../../context/AdminAuthContext';
 import { Database, User, Settings as SettingsIcon } from 'lucide-react';
 
 const AdminSettingsPage: React.FC = () => {
-  const { adminName, logout } = useAdminAuth();
+  const { adminName, adminEmail, role, logout } = useAdminAuth();
 
   return (
     <div className="max-w-4xl">
@@ -26,14 +26,16 @@ const AdminSettingsPage: React.FC = () => {
           </div>
           <div className="p-6">
             <div className="mb-4">
-              <label className="block text-sm font-medium text-gray-700 mb-1">Username</label>
+              <label className="block text-sm font-medium text-gray-700 mb-1">Signed-in Account</label>
               <input 
                 type="text" 
                 disabled 
-                value={adminName} 
+                value={adminEmail || adminName} 
                 className="w-full max-w-md bg-gray-100 border border-gray-300 rounded-lg py-2 px-3 text-gray-500 cursor-not-allowed"
               />
-              <p className="text-xs text-gray-500 mt-1">Username cannot be changed in this frontend demo.</p>
+              <p className="text-xs text-gray-500 mt-1">
+                Role: <strong className="uppercase">{role}</strong> — authenticated via Firebase Auth custom claims.
+              </p>
             </div>
             
             <button 

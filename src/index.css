@@ -153,3 +153,48 @@ body {
 .badge-closed  { background: #FFEBEE; color: #C62828; }
 .badge-waitlist { background: #FFF8E1; color: #F57F17; }
 .badge-coming  { background: #E3F2FD; color: #1565C0; }
+
+/* Missing keyframe utilities used across AdminLayout, AuthModal & modals */
+@keyframes blob {
+  0%, 100% { transform: translate(0, 0) scale(1); }
+  33% { transform: translate(24px, -32px) scale(1.06); }
+  66% { transform: translate(-18px, 16px) scale(0.95); }
+}
+.animate-blob {
+  animation: blob 10s infinite ease-in-out;
+}
+.animation-delay-2000 {
+  animation-delay: 2s;
+}
+.animation-delay-4000 {
+  animation-delay: 4s;
+}
+
+@keyframes fadeInUp {
+  from { opacity: 0; transform: translateY(12px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.animate-fade-in-up {
+  animation: fadeInUp 0.35s ease-out forwards;
+}
+
+@keyframes zoomIn95 {
+  from { opacity: 0; transform: scale(0.95); }
+  to { opacity: 1; transform: scale(1); }
+}
+.animate-in.fade-in {
+  animation: fadeIn 0.2s ease-out forwards;
+}
+.animate-in.zoom-in-95 {
+  animation: zoomIn95 0.2s ease-out forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-blob,
+  .animate-fade-in-up,
+  .animate-in.fade-in,
+  .animate-in.zoom-in-95,
+  .fade-in {
+    animation: none;
+  }
+}

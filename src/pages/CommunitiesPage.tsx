@@ -15,18 +15,15 @@ const CommunitiesPage: React.FC = () => {
   const [stateFilter, setStateFilter] = useState('All');
 
   useEffect(() => {
+    let active = true;
     communityService.search(query, stateFilter).then((coms) => {
+      if (!active) return;
       setCommunities(coms);
       setLoading(false);
     });
-  }, []);
-
-  useEffect(() => {
-    setLoading(true);
-    communityService.search(query, stateFilter).then((coms) => {
-      setCommunities(coms);
-      setLoading(false);
-    });
+    return () => {
+      active = false;
+    };
   }, [query, stateFilter]);
 
   return (
@@ -63,6 +60,7 @@ const CommunitiesPage: React.FC = () => {
           <select
             value={stateFilter}
             onChange={(e) => setStateFilter(e.target.value)}
+            aria-label="Filter communities by state"
             className="sm:w-52 shrink-0 rounded-xl border border-[#E8EAED] bg-white py-2.5 px-3 text-sm text-[#1A1A2E] focus:outline-none focus:ring-2 focus:ring-[#4285F4]"
             id="communities-state-filter"
           >

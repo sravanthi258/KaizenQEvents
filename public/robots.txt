@@ -1,5 +1,8 @@
 User-agent: *
 Allow: /
 Disallow: /__/auth/
+Disallow: /admin/
+Disallow: /dashboard
+Disallow: /api/
 
 Sitemap: https://kaizenqevents.click/sitemap.xml

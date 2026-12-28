@@ -1,66 +1,109 @@
-export const PAYMENT_WEBHOOK_URL = 'https://script.google.com/macros/s/AKfycbyfQkaJ7i5Flo_W3LajRbSNH2ay53vRjAT5zKbra9uIvXtfhbrMLhU_x9Xwa2myfy43/exec'; // New Agentic AI webhook
+import { apiFetch, ApiClientError } from './apiClient';
+
+export interface CouponValidationResponse {
+  ok: true;
+  valid: boolean;
+  code: string;
+  originalAmount: number;
+  discountAmount: number;
+  finalAmount: number;
+  isFree: boolean;
+  reason?: string;
+}
+
+export interface CreateOrderPayload {
+  eventId: string;
+  fullName: string;
+  email: string;
+  phone: string;
+  year: string;
+  college: string;
+  branch: string;
+  couponCode?: string;
+  returnUrl?: string;
+}
 
 export interface CashfreeOrderResponse {
-  result: string;
-  orderId: string;
-  paymentSessionId: string;
-  amount: number;
-  error?: string;
+  ok: true;
+  requiresPayment: boolean;
+  orderId?: string;
+  paymentSessionId?: string;
+  amount?: number;
+  finalAmount?: number;
+  originalAmount: number;
+  discountAmount: number;
+  couponCode: string;
 }
 
 export interface VerifyPaymentResponse {
-  result: string;
-  message?: string;
+  ok: boolean;
+  status: 'paid' | 'pending' | 'refunded' | string;
+  alreadySettled?: boolean;
+  orderId: string;
+  ticketId?: string;
   paymentId?: string;
-  error?: string;
+  amountPaid?: number;
+  message?: string;
 }
 
+/**
+ * Server-authoritative payment & coupon client backed by Vercel Serverless Functions (`/api/*`).
+ * Never trusts client-supplied amounts, discounts, or payment confirmation statuses.
+ */
 export const paymentService = {
-  createOrder: async (data: any): Promise<CashfreeOrderResponse> => {
+  validateCoupon: async (
+    eventId: string,
+    couponCode: string
+  ): Promise<CouponValidationResponse> => {
     try {
-      const response = await fetch(PAYMENT_WEBHOOK_URL, {
+      return await apiFetch<CouponValidationResponse>('/api/coupons/validate', {
         method: 'POST',
-        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-        body: JSON.stringify({ ...data, action: 'createOrder' }),
+        body: JSON.stringify({ eventId, couponCode }),
       });
-      
-      const text = await response.text();
-      
-      let result;
-      try {
-        result = JSON.parse(text);
-      } catch (parseError) {
-        if (text.includes('Webhook Endpoint Active')) {
-          throw new Error("Configuration Error: The Google Apps Script is returning the doGet() response instead of doPost(). Please ensure you deploy as a 'New Version' and select 'Execute as: Me' and 'Who has access: Anyone'.");
-        }
-        throw new Error("Invalid response from server: " + text.substring(0, 100));
+    } catch (error) {
+      if (error instanceof ApiClientError && error.status === 401) {
+        throw new Error('Please sign in first to verify a coupon code.');
       }
-
-      if (result.result === 'error') {
-        throw new Error(result.error);
-      }
-      return result;
-    } catch (error: any) {
-      console.error('Failed to create Cashfree order:', error);
-      throw new Error(error.message || 'Payment initiation failed.');
+      throw new Error(
+        error instanceof Error ? error.message : 'Unable to validate coupon right now.'
+      );
     }
   },
 
-  verifyPayment: async (data: any): Promise<VerifyPaymentResponse> => {
+  createOrder: async (data: CreateOrderPayload): Promise<CashfreeOrderResponse> => {
     try {
-      const response = await fetch(PAYMENT_WEBHOOK_URL, {
+      // Never pass client-supplied amount/price/discount fields to the backend.
+      return await apiFetch<CashfreeOrderResponse>('/api/payments/create-order', {
         method: 'POST',
-        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-        body: JSON.stringify({ ...data, action: 'verifyPayment' }),
+        body: JSON.stringify({
+          eventId: data.eventId,
+          fullName: data.fullName,
+          email: data.email,
+          phone: data.phone,
+          year: data.year,
+          college: data.college,
+          branch: data.branch,
+          couponCode: data.couponCode || '',
+          returnUrl: data.returnUrl,
+        }),
       });
-      const result = await response.json();
-      if (result.result === 'error') {
-        throw new Error(result.error);
-      }
-      return result;
-    } catch (error: any) {
-      console.error('Failed to verify payment:', error);
-      throw new Error(error.message || 'Payment verification failed.');
+    } catch (error) {
+      throw new Error(
+        error instanceof Error ? error.message : 'Payment initiation failed.'
+      );
     }
-  }
+  },
+
+  verifyPayment: async (orderId: string): Promise<VerifyPaymentResponse> => {
+    try {
+      return await apiFetch<VerifyPaymentResponse>('/api/payments/verify', {
+        method: 'POST',
+        body: JSON.stringify({ orderId }),
+      });
+    } catch (error) {
+      throw new Error(
+        error instanceof Error ? error.message : 'Payment verification failed.'
+      );
+    }
+  },
 };

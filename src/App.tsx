@@ -10,6 +10,7 @@ const HomePage = lazy(() => import('./pages/HomePage'));
 const EventsPage = lazy(() => import('./pages/EventsPage'));
 const EventDetailPage = lazy(() => import('./pages/EventDetailPage'));
 const EventRegisterPage = lazy(() => import('./pages/EventRegisterPage'));
+const HackathonWorkspacePage = lazy(() => import('./pages/HackathonWorkspacePage'));
 const OrganizersPage = lazy(() => import('./pages/OrganizersPage'));
 const CommunitiesPage = lazy(() => import('./pages/CommunitiesPage'));
 const AboutPage = lazy(() => import('./pages/AboutPage'));
@@ -26,6 +27,7 @@ const CertificateVerificationPage = lazy(() => import('./pages/CertificateVerifi
 // Admin pages
 const AdminLoginPage = lazy(() => import('./pages/admin/AdminLoginPage'));
 const AdminDashboardPage = lazy(() => import('./pages/admin/AdminDashboardPage'));
+const AdminEventsPage = lazy(() => import('./pages/admin/AdminEventsPage'));
 const AdminLoginsPage = lazy(() => import('./pages/admin/AdminLoginsPage'));
 const AdminAnalyticsPage = lazy(() => import('./pages/admin/AdminAnalyticsPage'));
 const AdminSettingsPage = lazy(() => import('./pages/admin/AdminSettingsPage'));
@@ -33,6 +35,7 @@ import { AdminBootcampPage } from './pages/admin/AdminBootcampPage';
 import { GoogleSheetsService } from './services/googleSheetsService';
 
 import { AdminRoute } from './components/admin/AdminRoute';
+import { ProtectedRoute } from './components/auth/ProtectedRoute';
 import { AdminAuthProvider } from './context/AdminAuthContext';
 
 // Page loading fallback
@@ -56,12 +59,20 @@ const App: React.FC = () => {
         <BrowserRouter>
           <Suspense fallback={<div className="min-h-screen"><PageLoader /></div>}>
             <Routes>
-              {/* Admin Routes */}
+              {/* Admin & Organizer Routes (RBAC enforced via Firebase custom claims) */}
               <Route path="/admin/login" element={<AdminLoginPage />} />
-              <Route path="/admin" element={<AdminRoute />}>
+              <Route path="/admin" element={<AdminRoute allowedRoles={['admin', 'organizer']} />}>
                 <Route path="dashboard" element={<AdminDashboardPage />} />
+                <Route path="events" element={<AdminEventsPage />} />
                 <Route index element={<Navigate to="/admin/dashboard" replace />} />
-                <Route path="logins" element={<AdminLoginsPage />} />
+                <Route 
+                  path="logins" 
+                  element={
+                    <AdminRoute allowedRoles={['admin']}>
+                      <AdminLoginsPage />
+                    </AdminRoute>
+                  } 
+                />
                 <Route 
                   path="generative-ai" 
                   element={
@@ -113,7 +124,14 @@ const App: React.FC = () => {
                   } 
                 />
                 <Route path="analytics" element={<AdminAnalyticsPage />} />
-                <Route path="settings" element={<AdminSettingsPage />} />
+                <Route 
+                  path="settings" 
+                  element={
+                    <AdminRoute allowedRoles={['admin']}>
+                      <AdminSettingsPage />
+                    </AdminRoute>
+                  } 
+                />
                 
               </Route>
 
@@ -188,12 +206,26 @@ const App: React.FC = () => {
               }
             />
             <Route
+              path="/events/:eventId/team"
+              element={
+                <MainLayout>
+                  <ProtectedRoute>
+                    <Suspense fallback={<PageLoader />}>
+                      <HackathonWorkspacePage />
+                    </Suspense>
+                  </ProtectedRoute>
+                </MainLayout>
+              }
+            />
+            <Route
               path="/dashboard"
               element={
                 <MainLayout>
-                  <Suspense fallback={<PageLoader />}>
-                    <DashboardPage />
-                  </Suspense>
+                  <ProtectedRoute>
+                    <Suspense fallback={<PageLoader />}>
+                      <DashboardPage />
+                    </Suspense>
+                  </ProtectedRoute>
                 </MainLayout>
               }
             />

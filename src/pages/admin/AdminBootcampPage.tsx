@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { Helmet } from 'react-helmet-async';
 import { type BootcampRegistration } from '../../services';
 import { DataTable } from '../../components/admin/DataTable';
@@ -33,7 +33,7 @@ export const AdminBootcampPage: React.FC<AdminBootcampPageProps> = ({ title, fet
       const overrides = await adminOverrideService.getOverrides(title);
       const processedData = adminOverrideService.applyOverrides(data, overrides);
       setRegistrations(processedData);
-    } catch (err) {
+    } catch {
       setError(`Failed to fetch ${title} data. Please check connection and sheet permissions.`);
     } finally {
       setIsLoading(false);
@@ -41,20 +41,37 @@ export const AdminBootcampPage: React.FC<AdminBootcampPageProps> = ({ title, fet
   };
 
   useEffect(() => {
-    loadData();
-  }, [fetchData]);
+    let active = true;
+    const run = async () => {
+      try {
+        const data = await fetchData();
+        const { adminOverrideService } = await import('../../services');
+        const overrides = await adminOverrideService.getOverrides(title);
+        const processedData = adminOverrideService.applyOverrides(data, overrides);
+        if (active) setRegistrations(processedData);
+      } catch {
+        if (active) setError(`Failed to fetch ${title} data. Please check connection and sheet permissions.`);
+      } finally {
+        if (active) setIsLoading(false);
+      }
+    };
+    void run();
+    return () => {
+      active = false;
+    };
+  }, [fetchData, title]);
 
-  const handleDelete = async (row: BootcampRegistration) => {
+  const handleDelete = useCallback(async (row: BootcampRegistration) => {
     if (window.confirm('Are you sure you want to PERMANENTLY remove this registration?')) {
       try {
         const { adminOverrideService } = await import('../../services');
         await adminOverrideService.saveOverride(title, row.Email || row['Email Address'] || '', row.Timestamp || '', 'DELETE');
         setRegistrations(prev => prev.filter(reg => !(reg.Email === row.Email && reg.Timestamp === row.Timestamp)));
-      } catch (err) {
+      } catch {
         alert('Failed to delete permanently. Please try again.');
       }
     }
-  };
+  }, [title]);
 
   const columns = React.useMemo(() => {
     let cols: any[] = [];
@@ -112,7 +129,7 @@ export const AdminBootcampPage: React.FC<AdminBootcampPageProps> = ({ title, fet
     });
 
     return cols;
-  }, [registrations, title]);
+  }, [registrations, title, handleDelete]);
 
   // Derived stats
   const uniqueStudents = new Set(registrations.map(r => r.Email || r['Email Address'] || r.Phone || '').filter(Boolean)).size;
@@ -138,7 +155,7 @@ export const AdminBootcampPage: React.FC<AdminBootcampPageProps> = ({ title, fet
         );
         setRegistrations(updatedRegs);
         setEditModal(null);
-      } catch (err) {
+      } catch {
         alert('Failed to save edit permanently. Please try again.');
       }
     }

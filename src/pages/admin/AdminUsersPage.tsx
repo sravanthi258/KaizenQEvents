@@ -17,11 +17,13 @@ const AdminUsersPage: React.FC = () => {
       const data = await GoogleSheetsService.getUsers();
       // Filter out passwords
       const safeData = data.map(user => {
-        const { Password, password, ...safeUser } = user;
+        const { Password: _Password, password: _password, ...safeUser } = user;
+        void _Password;
+        void _password;
         return safeUser;
       });
       setUsers(safeData);
-    } catch (err) {
+    } catch {
       setError('Failed to fetch user data. Please check connection and sheet permissions.');
     } finally {
       setIsLoading(false);
@@ -29,7 +31,27 @@ const AdminUsersPage: React.FC = () => {
   };
 
   useEffect(() => {
-    fetchUsers();
+    let active = true;
+    GoogleSheetsService.getUsers()
+      .then((data) => {
+        if (!active) return;
+        const safeData = data.map(user => {
+          const { Password: _Password, password: _password, ...safeUser } = user;
+          void _Password;
+          void _password;
+          return safeUser;
+        });
+        setUsers(safeData);
+      })
+      .catch(() => {
+        if (active) setError('Failed to fetch user data. Please check connection and sheet permissions.');
+      })
+      .finally(() => {
+        if (active) setIsLoading(false);
+      });
+    return () => {
+      active = false;
+    };
   }, []);
 
   // Attempt to dynamically determine columns from first row, or use defaults

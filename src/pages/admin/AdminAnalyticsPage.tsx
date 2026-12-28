@@ -33,7 +33,7 @@ const AdminAnalyticsPage: React.FC = () => {
         // We'll map the total to a generic distribution for now.
         totalUsers: result.users.length
       });
-    } catch (err) {
+    } catch {
       setError('Failed to fetch analytics data.');
     } finally {
       setIsLoading(false);
@@ -41,7 +41,27 @@ const AdminAnalyticsPage: React.FC = () => {
   };
 
   useEffect(() => {
-    fetchAnalytics();
+    let active = true;
+    GoogleSheetsService.getAllDashboardData()
+      .then((result) => {
+        if (!active) return;
+        const bootcampData = [
+          { name: 'Generative AI', value: result.genAI.length },
+          { name: 'Python with AI', value: result.pythonAI.length },
+          { name: 'Git & GitHub', value: result.gitGitHub.length },
+          { name: 'Java with AI', value: result.javaAI.length },
+        ];
+        setData({ bootcampDist: bootcampData, totalUsers: result.users.length });
+      })
+      .catch(() => {
+        if (active) setError('Failed to fetch analytics data.');
+      })
+      .finally(() => {
+        if (active) setIsLoading(false);
+      });
+    return () => {
+      active = false;
+    };
   }, []);
 
   return (

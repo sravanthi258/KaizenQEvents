@@ -17,6 +17,65 @@
  */
 
 var CASHFREE_API_VERSION = "2023-08-01";
+var MAX_SIGNATURE_SKEW_MS = 5 * 60 * 1000;
+
+/**
+ * Escapes HTML special characters before interpolating user data into emails.
+ */
+function escapeHtml(value) {
+  return String(value == null ? "" : value)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function bytesToHex(bytes) {
+  var out = "";
+  for (var i = 0; i < bytes.length; i++) {
+    var v = (bytes[i] + 256) % 256;
+    out += (v < 16 ? "0" : "") + v.toString(16);
+  }
+  return out;
+}
+
+function timingSafeEqualStr(a, b) {
+  if (typeof a !== "string" || typeof b !== "string" || a.length !== b.length) {
+    return false;
+  }
+  var diff = 0;
+  for (var i = 0; i < a.length; i++) {
+    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
+/**
+ * Optional HMAC-SHA256 verification for server-to-server calls from Vercel `/api/*`.
+ * When `APPS_SCRIPT_SHARED_SECRET` is configured in Script Properties, unsigned or tampered
+ * requests are rejected.
+ */
+function verifyAppsScriptSignature(rawBody, e) {
+  var secret = PropertiesService.getScriptProperties().getProperty("APPS_SCRIPT_SHARED_SECRET");
+  if (!secret || !secret.trim()) {
+    // Secret not yet configured — keep legacy compatibility until rollout is completed
+    return true;
+  }
+  var params = (e && e.parameter) || {};
+  var ts = String(params.ts || "").trim();
+  var sig = String(params.sig || "").trim().toLowerCase();
+  if (!ts || !sig) {
+    return false;
+  }
+  var tsNum = Number(ts);
+  if (!isFinite(tsNum) || Math.abs(Date.now() - tsNum) > MAX_SIGNATURE_SKEW_MS) {
+    return false;
+  }
+  var macBytes = Utilities.computeHmacSha256Signature(ts + "." + rawBody, secret.trim());
+  var expectedHex = bytesToHex(macBytes).toLowerCase();
+  return timingSafeEqualStr(expectedHex, sig);
+}
 
 function getCashfreeConfig() {
   var props = PropertiesService.getScriptProperties();
@@ -42,10 +101,18 @@ function getCashfreeConfig() {
 
 function doPost(e) {
   try {
-    var data = JSON.parse(e.postData.contents);
+    var rawBody = (e && e.postData && e.postData.contents) ? e.postData.contents : "";
+    var data = JSON.parse(rawBody);
+    if (!verifyAppsScriptSignature(rawBody, e)) {
+      return ContentService
+        .createTextOutput(JSON.stringify({ "result": "error", "error": "Unauthorized request signature" }))
+        .setMimeType(ContentService.MimeType.JSON);
+    }
     var action = data.action;
 
-    if (action === 'createOrder') {
+    if (action === 'registrationConfirmed' || action === 'paymentRefunded') {
+      return handleSignedSync(data);
+    } else if (action === 'createOrder') {
       return handleCreateOrder(data);
     } else if (action === 'verifyPayment') {
       return handleVerifyPayment(data);
@@ -61,10 +128,45 @@ function doPost(e) {
   }
 }
 
+function handleSignedSync(data) {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var sheet = ss.getSheetByName("Registrations") || ss.getActiveSheet();
+  if (sheet.getLastRow() === 0) {
+    sheet.appendRow([
+      "Timestamp", "Event Title", "Event ID", "Full Name", "Email", "Phone",
+      "Year", "College", "Department", "Status", "Payment ID", "Order ID", "Amount", "Signature", "Coupon Code"
+    ]);
+  }
+  sheet.appendRow([
+    new Date().toLocaleString("en-IN", { timeZone: "Asia/Kolkata" }),
+    data.eventTitle || "",
+    data.eventId || "",
+    data.fullName || "",
+    data.email || "",
+    data.phone || "",
+    data.year || "",
+    data.college || "",
+    data.branch || "",
+    data.status || "CONFIRMED",
+    data.paymentId || "",
+    data.orderId || "",
+    data.amount || 0,
+    "VERCEL_HMAC_VERIFIED",
+    data.couponCode || ""
+  ]);
+  if (data.action === 'registrationConfirmed') {
+    sendRegistrationEmail(data, data.paymentId || null, data.orderId || null, data.amount || 0);
+  }
+  return ContentService
+    .createTextOutput(JSON.stringify({ "result": "success", "row": sheet.getLastRow() }))
+    .setMimeType(ContentService.MimeType.JSON);
+}
+
 function handleCreateOrder(data) {
   var courseId = data.eventId;
 
-  // Authoritative server-side price based on course
+  // NOTE: Legacy fallback pricing only — primary payment flow uses Vercel `/api/payments/*`
+  // reading authoritative prices from Firestore. AGENTIC_AI price (₹1) is flagged for business confirmation.
   var amount = courseId === 'AGENTIC_AI' ? 1 : 149;
   var cf = getCashfreeConfig();
 
@@ -75,7 +177,7 @@ function handleCreateOrder(data) {
 
   var rawCustomerId = (data.email || cleanPhone || ("cust_" + new Date().getTime())).toString();
   var customerId = rawCustomerId.replace(/[^a-zA-Z0-9_-]/g, "_").substring(0, 50);
-  var orderId = "order_" + new Date().getTime() + "_" + Math.floor(100 + Math.random() * 900);
+  var orderId = "order_" + Utilities.getUuid().replace(/-/g, "").slice(0, 16);
 
   var returnUrl = (data.returnUrl && data.returnUrl.toString().indexOf("https://") === 0)
     ? data.returnUrl.toString()
@@ -223,7 +325,8 @@ function handleRegistration(data) {
   }
 
   var status = "REGISTERED (FREE)";
-  if (data.couponCode && data.couponCode.trim().toUpperCase() === "KQEAG2k26") {
+  // Fixed case bug (previously dead lowercase "KQEAG2k26"). Authoritative coupon check runs in Vercel `/api/coupons/validate`.
+  if (data.couponCode && data.couponCode.trim().toUpperCase() === "KQEAG2K26") {
     status = "REGISTERED (100% OFF VIA COUPON)";
   }
 
@@ -256,7 +359,12 @@ function doGet(e) {
 
 function sendRegistrationEmail(data, paymentId, orderId, amount) {
   try {
-    var subject = "✅ Registration Confirmed - " + data.eventTitle;
+    var safeEventTitle = escapeHtml(data.eventTitle || "KaizenQ Event");
+    var safeFullName = escapeHtml(data.fullName || "Learner");
+    var safeOrderId = escapeHtml(orderId || "");
+    var safePaymentId = escapeHtml(paymentId || "");
+    var safeAmount = escapeHtml(amount || 0);
+    var subject = "✅ Registration Confirmed - " + String(data.eventTitle || "KaizenQ Event");
     
     var whatsappLink = "https://chat.whatsapp.com/ExRCwpN5nB0ExDkvctSzYB?s=cl&p=a&mlu=4&ilr=4";
     var whatsappQR = "https://res.cloudinary.com/dwv8kc9vb/image/upload/v1790786082/GAKQEPC_QR_ywjoiq.jpg";
@@ -267,15 +375,15 @@ function sendRegistrationEmail(data, paymentId, orderId, amount) {
         <table style="width: 100%; border-collapse: collapse; margin-bottom: 30px;">
           <tr>
             <th style="padding: 12px 15px; text-align: left; border-bottom: 1px solid #eeeeee; background-color: #f8f9fa; color: #5F6368; font-weight: 600; width: 40%;">Order ID</th>
-            <td style="padding: 12px 15px; text-align: left; border-bottom: 1px solid #eeeeee; color: #1A1A2E; font-weight: 500;">` + orderId + `</td>
+            <td style="padding: 12px 15px; text-align: left; border-bottom: 1px solid #eeeeee; color: #1A1A2E; font-weight: 500;">` + safeOrderId + `</td>
           </tr>
           <tr>
             <th style="padding: 12px 15px; text-align: left; border-bottom: 1px solid #eeeeee; background-color: #f8f9fa; color: #5F6368; font-weight: 600;">Payment ID</th>
-            <td style="padding: 12px 15px; text-align: left; border-bottom: 1px solid #eeeeee; color: #1A1A2E; font-weight: 500;">` + paymentId + `</td>
+            <td style="padding: 12px 15px; text-align: left; border-bottom: 1px solid #eeeeee; color: #1A1A2E; font-weight: 500;">` + safePaymentId + `</td>
           </tr>
           <tr>
             <th style="padding: 12px 15px; text-align: left; border-bottom: 1px solid #eeeeee; background-color: #f8f9fa; color: #5F6368; font-weight: 600;">Amount Paid</th>
-            <td style="padding: 12px 15px; text-align: left; border-bottom: 1px solid #eeeeee; color: #1A1A2E; font-weight: 500;">₹` + (amount || 0) + `</td>
+            <td style="padding: 12px 15px; text-align: left; border-bottom: 1px solid #eeeeee; color: #1A1A2E; font-weight: 500;">₹` + safeAmount + `</td>
           </tr>
         </table>
       `;
@@ -300,11 +408,11 @@ function sendRegistrationEmail(data, paymentId, orderId, amount) {
         </div>
         
         <div style="padding: 40px 30px;">
-          <div style="font-size: 20px; font-weight: 600; margin-bottom: 20px; color: #1A1A2E;">Hello ` + (data.fullName || "Learner") + `,</div>
+          <div style="font-size: 20px; font-weight: 600; margin-bottom: 20px; color: #1A1A2E;">Hello ` + safeFullName + `,</div>
           
           <div style="background-color: #e8f5e9; border-left: 5px solid #34A853; padding: 20px; border-radius: 4px; margin-bottom: 30px;">
             <h2 style="margin: 0 0 10px 0; color: #2e7d32; font-size: 18px;">🎉 Registration Successful!</h2>
-            <p style="margin: 0; color: #1b5e20; font-size: 15px; line-height: 1.5;">You are officially registered for <strong>` + data.eventTitle + `</strong>. We are thrilled to have you join us.</p>
+            <p style="margin: 0; color: #1b5e20; font-size: 15px; line-height: 1.5;">You are officially registered for <strong>` + safeEventTitle + `</strong>. We are thrilled to have you join us.</p>
           </div>
 
           ` + paymentDetailsHtml + `

@@ -16,7 +16,19 @@ export type EventCategory =
   | 'Git & Open Source';
 
 export type EventStatus = 'Open' | 'Closed' | 'Waitlist' | 'Coming Soon';
-export type EventTab = 'upcoming' | 'past' | 'all';
+export type EventTab = 'upcoming' | 'open' | 'closed' | 'past' | 'all';
+export type EventType = 'event' | 'hackathon';
+export type EventMode = 'online' | 'offline' | 'hybrid';
+
+export interface HackathonConfig {
+  minTeamSize: number;
+  maxTeamSize: number;
+  allowSolo?: boolean;
+  prizePool?: string;
+  themes?: string[];
+  registrationDeadline?: string;
+  submissionDeadline?: string;
+}
 
 export interface ScheduleItem {
   time: string;
@@ -85,6 +97,9 @@ export interface EventTask {
 
 export interface Event {
   id: string;
+  type?: EventType;
+  mode?: EventMode;
+  published?: boolean;
   title: string;
   shortDescription: string;
   description: string;
@@ -116,7 +131,10 @@ export interface Event {
   originalPrice?: number;
   price?: number;
   isPaid?: boolean;
+  hackathonConfig?: HackathonConfig;
   faqs?: { question: string; answer: string }[];
+  createdBy?: string;
+  updatedAt?: string;
 }
 
 export interface Community {
@@ -139,6 +157,8 @@ export interface SearchFilters {
   dateRange: 'all' | 'this-week' | 'this-month' | 'next-month';
   status: EventStatus | 'All';
   tab: EventTab;
+  eventType?: 'all' | EventType;
+  mode?: 'all' | EventMode;
 }
 
 export interface UserProfile {
@@ -152,5 +172,52 @@ export interface UserProfile {
   phone?: string;
   year?: string;
   createdAt: string;
+}
+
+export type TeamStatus = 'forming' | 'locked' | 'submitted';
+
+export interface TeamMember {
+  uid: string;
+  displayName: string;
+  email: string;
+  role: 'leader' | 'member';
+  joinedAt: string;
+}
+
+export interface TeamRecord {
+  teamId: string;
+  eventId: string;
+  eventTitle: string;
+  teamName: string;
+  track?: string;
+  leaderUid: string;
+  memberUids: string[];
+  members: TeamMember[];
+  minSize: number;
+  maxSize: number;
+  status: TeamStatus;
+  inviteCode?: string;
+  submissionId?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface HackathonSubmission {
+  submissionId: string;
+  eventId: string;
+  teamId: string;
+  teamName: string;
+  leaderUid: string;
+  memberUids: string[];
+  title: string;
+  tagline: string;
+  description: string;
+  track?: string;
+  repoUrl: string;
+  demoUrl?: string;
+  videoUrl?: string;
+  deckUrl?: string;
+  submittedAt: string;
+  updatedAt: string;
 }
 

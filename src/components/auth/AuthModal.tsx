@@ -1,10 +1,14 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import {
   X, Mail, ArrowRight, ShieldCheck, CheckCircle2, AlertCircle,
   KeyRound, User, Eye, EyeOff
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
-import { GoogleOAuthModal } from './GoogleOAuthModal';
+import type { UserProfile } from '../../types';
+
+function isSafeRelativePath(path?: string): path is string {
+  return Boolean(path && path.startsWith('/') && !path.startsWith('//') && !path.includes('\\'));
+}
 
 interface AuthModalProps {
   isOpen: boolean;
@@ -21,10 +25,9 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   redirectUrl,
   onSuccess,
 }) => {
-  const { loginWithEmail, registerWithEmail, loginWithGoogle } = useAuth();
+  const { loginWithEmail, registerWithEmail, loginWithGoogle, sendPasswordReset, authError, clearAuthError } = useAuth();
 
-  const [mode, setMode] = useState<'login' | 'signup'>(initialMode);
-  const [googleModalOpen, setGoogleModalOpen] = useState(false);
+  const [mode, setMode] = useState<'login' | 'signup' | 'reset'>(initialMode);
   const [googleLoading, setGoogleLoading] = useState(false);
   const [loading, setLoading] = useState(false);
   const [signedInSuccess, setSignedInSuccess] = useState(false);
@@ -43,25 +46,28 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
 
-  useEffect(() => {
+  // Reset mode/message when modal opens or initialMode changes without synchronous setState in effect
+  const [prevOpenKey, setPrevOpenKey] = useState(`${isOpen}_${initialMode}`);
+  const currentOpenKey = `${isOpen}_${initialMode}`;
+  if (currentOpenKey !== prevOpenKey) {
+    setPrevOpenKey(currentOpenKey);
     setMode(initialMode);
     setAuthMessage(null);
     setSignedInSuccess(false);
-  }, [initialMode, isOpen]);
+  }
 
   if (!isOpen) return null;
 
   const handleGoogleClick = async () => {
     setGoogleLoading(true);
     setAuthMessage(null);
+    clearAuthError();
     try {
       const user = await loginWithGoogle();
       handleAuthSuccess(user);
-    } catch (err: any) {
-      setAuthMessage({ type: 'error', text: err.message });
-      if (!err.message.includes('Google sign-in could not be completed') && !err.message.includes('was blocked')) {
-        setGoogleModalOpen(true);
-      }
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : 'Google sign-in failed. Please try again.';
+      setAuthMessage({ type: 'error', text: message });
     } finally {
       setGoogleLoading(false);
     }
@@ -70,6 +76,28 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setAuthMessage(null);
+    clearAuthError();
+
+    if (mode === 'reset') {
+      if (!email.trim()) {
+        setAuthMessage({ type: 'error', text: 'Please enter your email address.' });
+        return;
+      }
+      setLoading(true);
+      try {
+        await sendPasswordReset(email.trim());
+        setAuthMessage({
+          type: 'success',
+          text: 'If an account exists for this email, a password reset link has been sent.',
+        });
+      } catch (err: unknown) {
+        const message = err instanceof Error ? err.message : 'Could not send reset email.';
+        setAuthMessage({ type: 'error', text: message });
+      } finally {
+        setLoading(false);
+      }
+      return;
+    }
 
     if (mode === 'login') {
       if (!email.trim() || !password) {
@@ -81,8 +109,9 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       try {
         const user = await loginWithEmail({ email: email.trim(), password });
         handleAuthSuccess(user);
-      } catch (err: any) {
-        setAuthMessage({ type: 'error', text: err.message || 'Login failed.' });
+      } catch (err: unknown) {
+        const message = err instanceof Error ? err.message : 'Login failed.';
+        setAuthMessage({ type: 'error', text: message });
       } finally {
         setLoading(false);
       }
@@ -112,25 +141,26 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         });
         
         handleAuthSuccess(user);
-      } catch (err: any) {
-        setAuthMessage({ type: 'error', text: err.message || 'Registration failed.' });
+      } catch (err: unknown) {
+        const message = err instanceof Error ? err.message : 'Registration failed.';
+        setAuthMessage({ type: 'error', text: message });
       } finally {
         setLoading(false);
       }
     }
   };
 
-  const handleAuthSuccess = (user: any) => {
+  const handleAuthSuccess = (user: UserProfile) => {
     setSignedInUserName(user.displayName || email.split('@')[0]);
     setSignedInSuccess(true);
     
     setTimeout(() => {
       onClose();
       if (onSuccess) onSuccess(user);
-      if (redirectUrl) {
-        window.location.href = redirectUrl;
+      if (isSafeRelativePath(redirectUrl)) {
+        window.location.assign(redirectUrl);
       }
-    }, 1200);
+    }, 900);
   };
 
   return (
@@ -141,19 +171,15 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         onClick={!loading && !signedInSuccess ? onClose : undefined}
       />
       
-      <GoogleOAuthModal
-        isOpen={googleModalOpen}
-        onClose={() => setGoogleModalOpen(false)}
-        onSuccess={handleAuthSuccess}
-      />
-
       {/* Modal Content */}
       <div className="relative bg-white rounded-3xl w-full max-w-[440px] shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-200 border border-[#E8EAED]">
         
         {/* Close Button */}
         {!loading && !signedInSuccess && (
           <button 
+            type="button"
             onClick={onClose}
+            aria-label="Close sign in dialog"
             className="absolute top-5 right-5 p-2 rounded-full text-[#5F6368] hover:bg-[#F1F3F4] hover:text-[#1A1A2E] transition-colors z-10"
           >
             <X size={20} />
@@ -180,11 +206,13 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 className="h-10 mx-auto mb-4"
               />
               <h2 className="text-2xl font-extrabold text-[#1A1A2E]">
-                {mode === 'login' ? 'Sign In to KQE' : 'Join the Community'}
+                {mode === 'login' ? 'Sign In to KQE' : mode === 'reset' ? 'Reset Password' : 'Join the Community'}
               </h2>
               <p className="text-[#5F6368] text-sm mt-1.5">
-                {mode === 'login' 
-                  ? 'Welcome back! Please enter your details.' 
+                {mode === 'login'
+                  ? 'Welcome back! Please enter your details.'
+                  : mode === 'reset'
+                  ? 'Enter your email to receive a password reset link.'
                   : 'Create an account to register for exclusive events.'}
               </p>
             </div>
@@ -214,12 +242,12 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 <div className="border-t border-[#E8EAED] w-full"></div>
               </div>
 
-              {authMessage && (
+              {(authMessage || authError) && (
                 <div className={`p-3 rounded-lg text-xs flex items-start gap-2 ${
-                  authMessage.type === 'success' ? 'bg-[#E8F5E9] text-[#2E7D32]' : 'bg-[#FFEBEE] text-[#C62828]'
+                  authMessage?.type === 'success' ? 'bg-[#E8F5E9] text-[#2E7D32]' : 'bg-[#FFEBEE] text-[#C62828]'
                 }`}>
-                  {authMessage.type === 'success' ? <CheckCircle2 size={16} /> : <AlertCircle size={16} />}
-                  <span className="font-medium mt-0.5">{authMessage.text}</span>
+                  {authMessage?.type === 'success' ? <CheckCircle2 size={16} /> : <AlertCircle size={16} />}
+                  <span className="font-medium mt-0.5">{authMessage?.text || authError}</span>
                 </div>
               )}
 
@@ -258,6 +286,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                   </div>
                 </div>
 
+                {mode !== 'reset' && (
                 <div>
                   <div className="relative">
                     <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-[#9AA0A6]">
@@ -274,12 +303,28 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                     <button
                       type="button"
                       onClick={() => setShowPassword(!showPassword)}
+                      aria-label={showPassword ? 'Hide password' : 'Show password'}
                       className="absolute inset-y-0 right-0 pr-3 flex items-center text-[#9AA0A6] hover:text-[#5F6368]"
                     >
                       {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
                     </button>
                   </div>
+                  {mode === 'login' && (
+                    <div className="text-right mt-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMode('reset');
+                          setAuthMessage(null);
+                        }}
+                        className="text-xs font-semibold text-[#4285F4] hover:underline"
+                      >
+                        Forgot password?
+                      </button>
+                    </div>
+                  )}
                 </div>
+                )}
 
                 {mode === 'signup' && (
                   <div>
@@ -298,6 +343,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                       <button
                         type="button"
                         onClick={() => setShowConfirmPassword(!showConfirmPassword)}
+                        aria-label={showConfirmPassword ? 'Hide confirm password' : 'Show confirm password'}
                         className="absolute inset-y-0 right-0 pr-3 flex items-center text-[#9AA0A6] hover:text-[#5F6368]"
                       >
                         {showConfirmPassword ? <EyeOff size={18} /> : <Eye size={18} />}
@@ -315,7 +361,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                     <div className="w-5 h-5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
                   ) : (
                     <>
-                      {mode === 'login' ? 'Sign In' : 'Create Account'}
+                      {mode === 'login' ? 'Sign In' : mode === 'reset' ? 'Send Reset Link' : 'Create Account'}
                       <ArrowRight size={18} />
                     </>
                   )}
@@ -324,15 +370,15 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             </div>
 
             <div className="mt-8 text-center text-sm font-medium text-[#5F6368]">
-              {mode === 'login' ? "Don't have an account? " : "Already have an account? "}
-              <button 
+              {mode === 'reset' ? 'Remembered your password? ' : mode === 'login' ? "Don't have an account? " : 'Already have an account? '}
+              <button
                 onClick={() => {
                   setMode(mode === 'login' ? 'signup' : 'login');
                   setAuthMessage(null);
                 }}
                 className="text-[#4285F4] hover:underline font-bold"
               >
-                {mode === 'login' ? 'Sign up for free' : 'Sign in instead'}
+                {mode === 'reset' ? 'Back to sign in' : mode === 'login' ? 'Sign up for free' : 'Sign in instead'}
               </button>
             </div>
           </div>

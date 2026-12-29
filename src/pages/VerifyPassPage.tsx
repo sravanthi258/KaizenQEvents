@@ -1,31 +1,14 @@
 import React, { useEffect, useState } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { SEO } from '../components/SEO';
+import { verifyPassByTicketId, type VerifiedPass } from '../services/passService';
 import { CheckCircle2, XCircle, AlertTriangle, ArrowLeft, BadgeCheck } from 'lucide-react';
-
-interface VerifiedTicket {
-  eventId: string;
-  eventTitle: string;
-  fullName: string;
-  ticketId: string;
-  status: string;
-  admissionType: 'FREE' | 'PAID' | 'UNKNOWN';
-  issuedAt?: string | null;
-}
-
-const API_BASE_URL = (() => {
-  try {
-    const raw = import.meta.env.VITE_API_BASE_URL;
-    return typeof raw === 'string' ? raw.trim().replace(/\/+$/, '') : '';
-  } catch {
-    return '';
-  }
-})();
 
 export const VerifyPassPage: React.FC = () => {
   const { ticketId } = useParams<{ ticketId: string }>();
   const [loading, setLoading] = useState(true);
-  const [ticket, setTicket] = useState<VerifiedTicket | null>(null);
+  const [ticket, setTicket] = useState<VerifiedPass | null>(null);
+  const [lookupError, setLookupError] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -36,117 +19,23 @@ export const VerifyPassPage: React.FC = () => {
         return;
       }
 
-      const targetId = ticketId.trim().toUpperCase();
-      let foundTicket: VerifiedTicket | null = null;
-      let apiHandled = false;
+      // Strictly use the redacted backend API (`/api/passes/verify`) — no direct client
+      // Firestore query (which rules rightly block) and no legacy Google Sheets fallback.
+      const result = await verifyPassByTicketId(ticketId);
 
-      // 1. Primary secure path: redacted server-side API (no PII exposed)
-      try {
-        const res = await fetch(
-          `${API_BASE_URL}/api/passes/verify?ticketId=${encodeURIComponent(targetId)}`,
-          { method: 'GET', headers: { Accept: 'application/json' } }
-        );
-        const contentType = res.headers.get('content-type') || '';
+      if (!active) return;
 
-        if (contentType.includes('application/json')) {
-          if (res.status === 404 || res.status === 400) {
-            apiHandled = true;
-            foundTicket = null;
-          } else if (res.ok) {
-            const payload = (await res.json()) as {
-              found?: boolean;
-              pass?: {
-                ticketId: string;
-                eventId: string;
-                eventTitle: string;
-                fullName: string;
-                status: string;
-                admissionType?: 'FREE' | 'PAID' | 'UNKNOWN';
-                issuedAt?: string | null;
-              } | null;
-            };
-            apiHandled = true;
-            if (payload.found && payload.pass) {
-              foundTicket = {
-                ticketId: payload.pass.ticketId,
-                eventId: payload.pass.eventId,
-                eventTitle: payload.pass.eventTitle,
-                fullName: payload.pass.fullName,
-                status: payload.pass.status || 'CONFIRMED',
-                admissionType: payload.pass.admissionType || 'UNKNOWN',
-                issuedAt: payload.pass.issuedAt || null,
-              };
-            }
-          }
-        }
-      } catch {
-        // API unavailable (e.g., local `vite dev`) — fall back below
+      if (result.status === 'found') {
+        setTicket(result.pass);
+        setLookupError(null);
+      } else if (result.status === 'unavailable') {
+        setTicket(null);
+        setLookupError(result.message);
+      } else {
+        setTicket(null);
+        setLookupError(null);
       }
-
-      // 2. Fallback strictly when `/api/passes/verify` is unavailable (preserves existing behavior)
-      if (!apiHandled) {
-        try {
-          const { collection, query, where, getDocs } = await import('firebase/firestore');
-          const { db } = await import('../services/firebase');
-          const q = query(collection(db, 'registrations'), where('ticketId', '==', targetId));
-          const snapshot = await getDocs(q);
-
-          if (!snapshot.empty) {
-            const docData = snapshot.docs[0].data() as Record<string, unknown>;
-            const rawPay = typeof docData.paymentStatus === 'string' ? docData.paymentStatus.toLowerCase() : '';
-            foundTicket = {
-              eventId: typeof docData.eventId === 'string' ? docData.eventId : '',
-              eventTitle: typeof docData.eventTitle === 'string' ? docData.eventTitle : 'Tech Event',
-              fullName: typeof docData.fullName === 'string' ? docData.fullName : 'Student',
-              ticketId: typeof docData.ticketId === 'string' ? docData.ticketId : targetId,
-              status: typeof docData.status === 'string' ? docData.status : 'CONFIRMED',
-              admissionType: rawPay === 'paid' ? 'PAID' : rawPay === 'free' ? 'FREE' : 'UNKNOWN',
-              issuedAt: typeof docData.timestamp === 'string' ? docData.timestamp : null,
-            };
-          }
-        } catch (fbErr) {
-          console.warn('Firestore search failed or was blocked by rules.', fbErr);
-        }
-
-        if (!foundTicket) {
-          try {
-            const { GoogleSheetsService } = await import('../services/googleSheetsService');
-            const data = await GoogleSheetsService.getAllDashboardData();
-
-            const searchInSheet = (sheetData: Record<string, string | undefined>[], eventId: string, eventTitle: string, defaultAdmission: VerifiedTicket['admissionType']): VerifiedTicket | null => {
-              for (const row of sheetData) {
-                const ticketKey = Object.keys(row).find((k) => k.toLowerCase().includes('ticket'));
-                if (ticketKey && row[ticketKey]?.trim().toUpperCase() === targetId) {
-                  return {
-                    eventId,
-                    eventTitle,
-                    fullName: row['Full Name'] || row['Name'] || 'Student',
-                    ticketId: targetId,
-                    status: row['Status'] || 'CONFIRMED',
-                    admissionType: defaultAdmission,
-                    issuedAt: row['Timestamp'] || null,
-                  };
-                }
-              }
-              return null;
-            };
-
-            foundTicket =
-              searchInSheet(data.agenticAI || [], 'AGENTIC_AI', 'Generative AI + Agentic AI Engineering', 'UNKNOWN') ||
-              searchInSheet(data.genAI, 'GENERATIVE AI', 'Generative AI Masterclass', 'FREE') ||
-              searchInSheet(data.pythonAI, 'PYTHON', 'Python with AI Bootcamp', 'FREE') ||
-              searchInSheet(data.gitGitHub, 'GITHUB', 'Git & GitHub Bootcamp', 'FREE') ||
-              searchInSheet(data.javaAI, 'JAVA', 'Java with AI Bootcamp', 'FREE');
-          } catch (sheetErr) {
-            console.warn('Fallback pass lookup failed:', sheetErr);
-          }
-        }
-      }
-
-      if (active) {
-        setTicket(foundTicket);
-        setLoading(false);
-      }
+      setLoading(false);
     }
 
     void verifyTicket();
@@ -199,6 +88,12 @@ export const VerifyPassPage: React.FC = () => {
                 <p className="text-green-600 mt-2">This pass is active and verified.</p>
               </div>
             )
+          ) : lookupError ? (
+            <div className="p-8 text-center bg-amber-50 border-b border-amber-100">
+              <AlertTriangle size={64} className="text-amber-500 mx-auto mb-4" />
+              <h2 className="text-2xl font-bold text-amber-700">VERIFICATION UNAVAILABLE</h2>
+              <p className="text-amber-600 mt-2">{lookupError}</p>
+            </div>
           ) : (
             <div className="p-8 text-center bg-red-50 border-b border-red-100">
               <XCircle size={64} className="text-red-500 mx-auto mb-4" />

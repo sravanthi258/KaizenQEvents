@@ -1,6 +1,5 @@
-import { collection, addDoc, getDocs, query, where } from 'firebase/firestore';
-import { db } from './firebase';
 import { generateTicketId } from '../utils/security';
+import { adminApiService } from './adminApiService';
 import { apiFetch } from './apiClient';
 
 // ============================================================
@@ -195,99 +194,65 @@ export const registrationService = {
   },
 
   /**
-   * Submit registration to Firestore
-   * Decoupled from Google Sheets to handle 100k+ concurrent users.
+   * Migrated to secure server-side registration API (`POST /api/registrations/free`).
+   * No longer writes directly to Firestore from the browser or calls unauthenticated webhooks.
    */
-  submitRegistration: async (data: RegistrationPayload): Promise<{ success: boolean; message: string; ticketId: string }> => {
-    const ticketId = generateTicketId();
-    const payload: RegistrationPayload = {
-      ...data,
-      email: data.email.toLowerCase(),
-      timestamp: new Date().toISOString(),
-      ticketId,
+  submitRegistration: async (
+    data: RegistrationPayload & { couponCode?: string }
+  ): Promise<{ success: boolean; message: string; ticketId: string }> => {
+    const result = await registrationService.submitFreeRegistrationServer(data);
+    return {
+      success: result.success,
+      message: result.message,
+      ticketId: result.ticketId,
     };
-
-    try {
-      const promises: Promise<any>[] = [];
-      
-      // 1. High-throughput write to Firestore (Non-blocking backup)
-      promises.push(
-        addDoc(collection(db, 'registrations'), payload).catch((err) => {
-          console.warn('Background Firestore sync failed (likely rules issue):', err);
-          // Do not throw here. We want Google Sheets to still succeed!
-        })
-      );
-      
-      // 1.5 Send to Google Sheets via Webhook
-      const webhookUrl = EVENT_WEBHOOKS[data.eventId];
-      if (webhookUrl) {
-        promises.push(
-          fetch(webhookUrl, {
-            method: 'POST',
-            mode: 'no-cors',
-            headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-            body: JSON.stringify(payload),
-          }).catch((err) => {
-             console.error('Failed to sync to Google Sheets:', err);
-             throw new Error('Failed to save registration data. Please check your connection.');
-          })
-        );
-      }
-
-      // Wait for both to complete to ensure data is actually saved before showing success
-      await Promise.all(promises);
-      
-      // 2. Cache locally for immediate UI updates without refetching
-      try {
-        const userKey = `kqe_user_regs_${data.email.toLowerCase()}`;
-        const userRegs: RegistrationPayload[] = JSON.parse(localStorage.getItem(userKey) || '[]');
-        userRegs.unshift(payload);
-        localStorage.setItem(userKey, JSON.stringify(userRegs));
-      } catch {}
-
-      return { success: true, message: `Registration confirmed for ${data.eventTitle}! Ticket ID: ${ticketId}`, ticketId };
-    } catch (err: any) {
-      console.error('Registration failed:', err);
-      throw new Error(err.message || 'Failed to register. Please try again.');
-    }
   },
 
   /**
-   * Save registration to Firestore and LocalStorage (used after successful payment)
+   * Updates local browser cache only (deprecated legacy helper).
+   * Authoritative registration writes are executed strictly server-side via
+   * `/api/registrations/free` and `/api/payments/*`.
    */
   saveLocalRegistration: async (data: RegistrationPayload): Promise<string> => {
-    const ticketId = generateTicketId();
+    const ticketId = data.ticketId || generateTicketId();
     const payload: RegistrationPayload = {
       ...data,
       email: data.email.toLowerCase(),
-      timestamp: new Date().toISOString(),
+      timestamp: data.timestamp || new Date().toISOString(),
       ticketId,
     };
     try {
-      await addDoc(collection(db, 'registrations'), payload).catch(e => console.warn(e));
       const userKey = `kqe_user_regs_${data.email.toLowerCase()}`;
       const userRegs: RegistrationPayload[] = JSON.parse(localStorage.getItem(userKey) || '[]');
-      userRegs.unshift(payload);
-      localStorage.setItem(userKey, JSON.stringify(userRegs));
-    } catch {}
+      const filtered = userRegs.filter((r) => r.eventId !== data.eventId);
+      filtered.unshift(payload);
+      localStorage.setItem(userKey, JSON.stringify(filtered));
+    } catch {
+      // Non-blocking local cache update
+    }
     return ticketId;
   },
 
   /**
-   * Get all registrations for a specific event (For Admin / Organizer view)
+   * Fetch registrations for an event strictly through the server-verified
+   * organizer/admin API (`GET /api/admin/moderation?type=registrations&eventId=...`).
    */
   getRegistrationsForEvent: async (eventId: string): Promise<RegistrationPayload[]> => {
+    if (!eventId || !eventId.trim()) return [];
     try {
-      const regsRef = collection(db, 'registrations');
-      const q = query(regsRef, where('eventId', '==', eventId));
-      const snapshot = await getDocs(q);
-      
-      const registrations: RegistrationPayload[] = [];
-      snapshot.forEach((doc) => {
-        registrations.push(doc.data() as RegistrationPayload);
-      });
-      
-      return registrations;
+      const response = await adminApiService.listModeration('registrations', eventId.trim(), 100);
+      return response.items.map((item) => ({
+        eventId: typeof item.eventId === 'string' ? item.eventId : eventId.trim(),
+        eventTitle: typeof item.eventTitle === 'string' ? item.eventTitle : '',
+        fullName: typeof item.fullName === 'string' ? item.fullName : 'Student',
+        email: typeof item.email === 'string' ? item.email : '',
+        phone: typeof item.phone === 'string' ? item.phone : '',
+        year: typeof item.year === 'string' ? item.year : '',
+        college: typeof item.college === 'string' ? item.college : '',
+        branch: typeof item.branch === 'string' ? item.branch : '',
+        timestamp: typeof item.timestamp === 'string' ? item.timestamp : undefined,
+        ticketId: typeof item.ticketId === 'string' ? item.ticketId : undefined,
+      }));
     } catch (err) {
       console.error('Error fetching event registrations:', err);
       return [];

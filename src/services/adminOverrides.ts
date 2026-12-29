@@ -1,6 +1,6 @@
 import { collection, getDocs, query, where, setDoc, doc } from 'firebase/firestore';
 import { db } from './firebase';
-import { getWebhookForTitle } from './registration';
+import { apiFetch, type VerifiedSessionUser } from './apiClient';
 
 export type OverrideAction = 'DELETE' | 'UPDATE';
 
@@ -12,10 +12,29 @@ export interface AdminOverride {
   payload?: any;
 }
 
+interface AdminSessionResponse {
+  ok: true;
+  user: VerifiedSessionUser;
+}
+
+/**
+ * Verifies the caller's Firebase ID token and custom claims server-side via
+ * `GET /api/admin/session` before attempting any `admin_overrides` operation.
+ */
+async function verifyAdminSession(): Promise<VerifiedSessionUser | null> {
+  try {
+    const res = await apiFetch<AdminSessionResponse>('/api/admin/session', { method: 'GET' });
+    return res?.ok && res.user?.uid ? res.user : null;
+  } catch {
+    return null;
+  }
+}
+
 export const adminOverrideService = {
   /**
-   * Save an override (delete or update) to Firestore.
-   * We use a composite key of bootcampTitle_email_timestamp to ensure idempotency.
+   * Save an override (delete or update) to Firestore `admin_overrides`.
+   * Strictly enforces server-verified `admin` authorization (matching `firestore.rules`)
+   * and never falls back to silent local-only persistence or unauthenticated webhooks.
    */
   saveOverride: async (
     bootcampTitle: string, 
@@ -24,77 +43,62 @@ export const adminOverrideService = {
     action: OverrideAction, 
     payload?: any
   ): Promise<void> => {
-    try {
-      const emailLower = (email || '').toLowerCase().trim();
-      const safeTimestamp = (timestamp || '').trim();
-      
-      if (!emailLower) {
-        console.warn('Cannot save override without email');
-        return;
-      }
-      
-      // Use a consistent ID so multiple updates just overwrite the same override document
-      const docId = `${bootcampTitle}_${emailLower}_${safeTimestamp}`.replace(/[^a-zA-Z0-9_]/g, '_');
-      
-      const overrideData: AdminOverride = {
-        bootcampTitle,
-        email: emailLower,
-        timestamp: safeTimestamp,
-        action,
-        payload,
-      };
+    const session = await verifyAdminSession();
+    if (!session) {
+      throw new Error('Unauthorized: Server-verified admin session is required.');
+    }
+    if (!session.isAdmin) {
+      throw new Error(
+        action === 'DELETE'
+          ? 'Forbidden: Only admins can permanently delete registration overrides.'
+          : 'Forbidden: Only admins can save registration overrides.'
+      );
+    }
 
-      try {
-        await setDoc(doc(db, 'admin_overrides', docId), overrideData);
-      } catch (err) {
-        console.warn('Firestore save failed (likely rules issue). Falling back to local storage.', err);
-      }
-      
-      // Attempt to immediately sync with Google Sheets via Webhook
-      try {
-        const webhookUrl = getWebhookForTitle(bootcampTitle);
-        if (webhookUrl) {
-          fetch(webhookUrl, {
-            method: 'POST',
-            mode: 'no-cors',
-            headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-            body: JSON.stringify({
-              action: action,
-              email: emailLower,
-              timestamp: safeTimestamp,
-              updateData: payload || {}
-            }),
-          }).catch(e => console.warn('Webhook sync error:', e));
-        }
-      } catch (err) {
-        console.warn('Failed to trigger webhook:', err);
-      }
-      
-      // Always save to local storage as fallback/cache
-      try {
-        const localKey = `kqe_admin_overrides_${bootcampTitle.replace(/[^a-zA-Z0-9_]/g, '_')}`;
-        const existing = JSON.parse(localStorage.getItem(localKey) || '[]');
-        // Remove existing override for this docId to avoid duplicates
-        const updated = existing.filter((o: any) => o._docId !== docId);
-        updated.push({ ...overrideData, _docId: docId });
-        localStorage.setItem(localKey, JSON.stringify(updated));
-      } catch (e) {
-        console.error('Failed to save to local storage', e);
-        throw new Error('Failed to permanently save the change. Please check your browser settings.');
-      }
-    } catch (err) {
-      console.error('Failed to process admin override:', err);
-      throw new Error('Failed to permanently save the change. Please try again.');
+    const emailLower = (email || '').toLowerCase().trim();
+    const safeTimestamp = (timestamp || '').trim();
+    
+    if (!emailLower) {
+      throw new Error('Cannot save override without a valid email address.');
+    }
+    
+    // Composite key ensures idempotency across repeated updates
+    const docId = `${bootcampTitle}_${emailLower}_${safeTimestamp}`.replace(/[^a-zA-Z0-9_]/g, '_');
+    
+    const overrideData: AdminOverride = {
+      bootcampTitle,
+      email: emailLower,
+      timestamp: safeTimestamp,
+      action,
+      payload,
+    };
+
+    await setDoc(doc(db, 'admin_overrides', docId), overrideData);
+
+    // Update local cache only after authoritative Firestore write succeeds
+    try {
+      const localKey = `kqe_admin_overrides_${bootcampTitle.replace(/[^a-zA-Z0-9_]/g, '_')}`;
+      const existing = JSON.parse(localStorage.getItem(localKey) || '[]');
+      const updated = existing.filter((o: any) => o._docId !== docId);
+      updated.push({ ...overrideData, _docId: docId });
+      localStorage.setItem(localKey, JSON.stringify(updated));
+    } catch (e) {
+      console.warn('Could not update local override cache:', e);
     }
   },
 
   /**
    * Fetch all overrides for a specific bootcamp.
+   * Checks server-verified role first: only admins query `admin_overrides`,
+   * preventing PERMISSION_DENIED errors for organizers without weakening rules.
    */
   getOverrides: async (bootcampTitle: string): Promise<AdminOverride[]> => {
-    let overrides: AdminOverride[] = [];
-    
-    // Try fetch from Firestore
+    const session = await verifyAdminSession();
+    if (!session || !session.isAdmin) {
+      return [];
+    }
+
+    const overrides: AdminOverride[] = [];
     try {
       const q = query(
         collection(db, 'admin_overrides'),
@@ -103,34 +107,14 @@ export const adminOverrideService = {
       
       const snapshot = await getDocs(q);
       
-      snapshot.forEach((doc) => {
-        overrides.push(doc.data() as AdminOverride);
+      snapshot.forEach((docSnap) => {
+        overrides.push(docSnap.data() as AdminOverride);
       });
     } catch (err) {
-      console.warn('Failed to fetch admin overrides from Firestore (rules issue?):', err);
+      console.warn('Failed to fetch admin overrides from Firestore:', err);
     }
     
-    // Merge from local storage
-    try {
-      const localKey = `kqe_admin_overrides_${bootcampTitle.replace(/[^a-zA-Z0-9_]/g, '_')}`;
-      const localOverrides = JSON.parse(localStorage.getItem(localKey) || '[]');
-      
-      // Merge them, preferring local storage if there's a conflict since it might be newer if Firestore failed
-      const mergedMap = new Map();
-      overrides.forEach(o => {
-          const id = `${o.email}_${o.timestamp}`;
-          mergedMap.set(id, o);
-      });
-      localOverrides.forEach((o: any) => {
-          const id = `${o.email}_${o.timestamp}`;
-          mergedMap.set(id, o);
-      });
-      
-      return Array.from(mergedMap.values());
-    } catch (e) {
-       console.error('Failed to read from local storage', e);
-       return overrides;
-    }
+    return overrides;
   },
 
   /**

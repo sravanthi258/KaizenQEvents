@@ -3,6 +3,53 @@ import { db } from './firebase';
 import type { UserProfile } from '../types';
 
 /**
+ * Normalizes Firestore `Timestamp` instances, serialized `{ seconds, nanoseconds }`
+ * objects, `Date` values, epoch milliseconds, or ISO date strings into an ISO-8601 string.
+ */
+export function normalizeTimestampToIso(value: unknown, fallback?: string): string {
+  if (value && typeof value === 'object') {
+    const maybeTimestamp = value as { toDate?: unknown; seconds?: unknown; nanoseconds?: unknown };
+    if (typeof maybeTimestamp.toDate === 'function') {
+      const converted = (maybeTimestamp.toDate as () => unknown)();
+      if (converted instanceof Date && !Number.isNaN(converted.getTime())) {
+        return converted.toISOString();
+      }
+    }
+    if (typeof maybeTimestamp.seconds === 'number' && Number.isFinite(maybeTimestamp.seconds)) {
+      const nanos =
+        typeof maybeTimestamp.nanoseconds === 'number' && Number.isFinite(maybeTimestamp.nanoseconds)
+          ? maybeTimestamp.nanoseconds
+          : 0;
+      const ms = maybeTimestamp.seconds * 1000 + Math.floor(nanos / 1_000_000);
+      const d = new Date(ms);
+      if (!Number.isNaN(d.getTime())) {
+        return d.toISOString();
+      }
+    }
+  }
+
+  if (value instanceof Date && !Number.isNaN(value.getTime())) {
+    return value.toISOString();
+  }
+
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    const d = new Date(value);
+    if (!Number.isNaN(d.getTime())) {
+      return d.toISOString();
+    }
+  }
+
+  if (typeof value === 'string' && value.trim() !== '') {
+    const parsed = Date.parse(value);
+    if (!Number.isNaN(parsed)) {
+      return new Date(parsed).toISOString();
+    }
+  }
+
+  return fallback || new Date().toISOString();
+}
+
+/**
  * Safely read and upsert non-privileged student profile data in Firestore `users/{uid}`.
  *
  * Security notes:
@@ -27,7 +74,7 @@ export const userService = {
         college: typeof data.college === 'string' ? data.college : undefined,
         branch: typeof data.branch === 'string' ? data.branch : undefined,
         year: typeof data.year === 'string' ? data.year : undefined,
-        createdAt: typeof data.createdAt === 'string' ? data.createdAt : new Date().toISOString(),
+        createdAt: normalizeTimestampToIso(data.createdAt),
       };
     } catch (err) {
       console.warn('Could not fetch Firestore user profile:', err);
@@ -101,7 +148,9 @@ export const userService = {
         college: safeCollege,
         branch: safeBranch,
         year: safeYear,
-        createdAt: profile.createdAt,
+        createdAt: existing
+          ? normalizeTimestampToIso(existing.createdAt, profile.createdAt)
+          : normalizeTimestampToIso(profile.createdAt),
       };
     } catch (err) {
       // Do not break existing login/signup flows if Firestore rules block client writes

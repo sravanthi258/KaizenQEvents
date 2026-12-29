@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { useLocation, useParams, useNavigate, Link } from 'react-router-dom';
 import { QRCodeCanvas } from 'qrcode.react';
 import type { RegistrationPayload } from '../services/registration';
+import { verifyPassByTicketId } from '../services/passService';
 import type { Event } from '../types';
 import { formatDateRange } from '../utils';
 import { isEventPriceValid } from '../services/eventCatalogService';
@@ -18,108 +19,59 @@ export const EventPassPage: React.FC = () => {
   const { user } = useAuth();
   
   const [reg, setReg] = useState<RegistrationPayload | null>(location.state?.reg || null);
-  const [event] = useState<Event | null>(
-    location.state?.event || 
-    (location.state?.reg?.eventId ? events.find(e => e.id === location.state.reg.eventId) : null)
-  );
+  const [lookupError, setLookupError] = useState<string | null>(null);
+  const [admissionOverride, setAdmissionOverride] = useState<'FREE' | 'PAID' | 'UNKNOWN' | null>(null);
+  const event: Event | null =
+    location.state?.event ||
+    (reg?.eventId ? events.find(e => e.id === reg.eventId) || null : null);
   const [loading, setLoading] = useState(Boolean(!location.state?.reg && ticketId));
   const [isPdfGenerating, setIsPdfGenerating] = useState(false);
 
   useEffect(() => {
-    // If navigated directly without state, try to fetch the registration
+    let active = true;
+
+    // If navigated directly without state, load redacted pass via secure backend API
     if (!reg && ticketId) {
       const fetchTicket = async () => {
         try {
-          const targetId = ticketId.trim().toUpperCase();
-          let foundTicket: RegistrationPayload | null = null;
-          
-          try {
-            const { collection, query, where, getDocs } = await import('firebase/firestore');
-            const { db } = await import('../services/firebase');
-            const q = query(collection(db, 'registrations'), where('ticketId', '==', targetId));
-            const snapshot = await getDocs(q);
-            
-            if (!snapshot.empty) {
-              foundTicket = snapshot.docs[0].data() as RegistrationPayload;
-            }
-          } catch (fbErr) {
-            console.warn("Firestore search failed or was blocked by rules.", fbErr);
-          }
+          const result = await verifyPassByTicketId(ticketId);
+          if (!active) return;
 
-          // Fallback to Google Sheets if not found in Firestore
-          if (!foundTicket) {
-            const { GoogleSheetsService } = await import('../services/googleSheetsService');
-            const data = await GoogleSheetsService.getAllDashboardData();
-            
-            // Normalize key lookup – column headers can vary in case/spacing
-            const getField = (row: Record<string, string | undefined>, ...keys: string[]): string => {
-              // First try exact match
-              for (const key of keys) {
-                if (row[key] !== undefined && row[key] !== '') return row[key]!;
-              }
-              // Then try case-insensitive match
-              const rowKeys = Object.keys(row);
-              for (const key of keys) {
-                const found = rowKeys.find(k => k.toLowerCase().replace(/[\s_-]/g, '') === key.toLowerCase().replace(/[\s_-]/g, ''));
-                if (found && row[found] !== undefined && row[found] !== '') return row[found]!;
-              }
-              return '';
-            };
-
-            const searchInSheet = (sheetData: Record<string, string | undefined>[], eventId: string, eventTitle: string) => {
-              if (!sheetData || sheetData.length === 0) return null;
-              
-              const row = sheetData.find(r => {
-                const rowTicketId = getField(r, 'Ticket ID', 'ticketId', 'ticket_id', 'TicketID');
-                return rowTicketId.trim().toUpperCase() === targetId;
-              });
-              
-              if (row) {
-                const fullName = getField(row, 'Full Name', 'fullName', 'Name', 'name');
-                const email = getField(row, 'Email', 'email', 'Email Address');
-                const phone = getField(row, 'Phone Number', 'phone', 'Phone', 'Mobile');
-                const year = getField(row, 'Year of Study / Status', 'yearOfStudy', 'Year', 'year');
-                const college = getField(row, 'College / Organization', 'college', 'College', 'Organization');
-                const dept = getField(row, 'Department / Branch', 'department', 'branch', 'Department', 'Branch');
-                const timestamp = getField(row, 'Timestamp', 'timestamp');
-
-                return {
-                  eventId,
-                  eventTitle,
-                  fullName: fullName || 'Student',
-                  email,
-                  phone,
-                  yearOfStudy: year,
-                  year,
-                  college,
-                  department: dept,
-                  branch: dept,
-                  ticketId: targetId,
-                  timestamp: timestamp || new Date().toISOString()
-                } as unknown as RegistrationPayload;
-              }
-              return null;
-            };
-
-            foundTicket =
-              searchInSheet(data.agenticAI || [], 'AGENTIC_AI', 'Generative AI + Agentic AI Engineering') ||
-              searchInSheet(data.genAI as Record<string, string | undefined>[], 'GENERATIVE AI', 'Generative AI Masterclass') ||
-              searchInSheet(data.pythonAI as Record<string, string | undefined>[], 'PYTHON', 'Python with AI Bootcamp') ||
-              searchInSheet(data.gitGitHub as Record<string, string | undefined>[], 'GITHUB', 'Git & GitHub Bootcamp') ||
-              searchInSheet(data.javaAI as Record<string, string | undefined>[], 'JAVA', 'Java with AI Bootcamp');
-          }
-
-          if (foundTicket) {
-            setReg(foundTicket);
+          if (result.status === 'found') {
+            setAdmissionOverride(result.pass.admissionType);
+            setReg({
+              eventId: result.pass.eventId,
+              eventTitle: result.pass.eventTitle,
+              fullName: result.pass.fullName,
+              email: '',
+              phone: '',
+              year: '',
+              college: '',
+              branch: '',
+              ticketId: result.pass.ticketId,
+              timestamp: result.pass.issuedAt || undefined,
+            });
+            setLookupError(null);
+          } else if (result.status === 'unavailable') {
+            setLookupError(result.message);
+          } else {
+            setLookupError(null);
           }
         } catch (error) {
-          console.error("Error fetching pass:", error);
+          console.error('Error fetching pass:', error);
+          if (active) {
+            setLookupError('Unable to load event pass right now. Please try again later.');
+          }
         } finally {
-          setLoading(false);
+          if (active) setLoading(false);
         }
       };
       void fetchTicket();
     }
+
+    return () => {
+      active = false;
+    };
   }, [reg, ticketId]);
 
   useEffect(() => {
@@ -138,9 +90,13 @@ export const EventPassPage: React.FC = () => {
 
   if (!reg) {
     return (
-      <div className="min-h-screen flex flex-col items-center justify-center p-4">
-        <h2 className="text-2xl font-bold mb-4">Pass not found</h2>
-        <p className="text-gray-600 mb-6">Could not find registration for {ticketId}</p>
+      <div className="min-h-screen flex flex-col items-center justify-center p-4 text-center">
+        <h2 className="text-2xl font-bold mb-4">
+          {lookupError ? 'Verification unavailable' : 'Pass not found'}
+        </h2>
+        <p className="text-gray-600 mb-6 max-w-md">
+          {lookupError || `Could not find registration for ${ticketId}`}
+        </p>
         <button onClick={() => navigate('/dashboard')} className="px-4 py-2 bg-blue-600 text-white rounded-lg">
           Return to Dashboard
         </button>
@@ -150,7 +106,13 @@ export const EventPassPage: React.FC = () => {
 
   const verifyUrl = `${window.location.origin}/verify/${ticketId}`;
   const admissionLabel =
-    event?.isPaid && isEventPriceValid(event)
+    admissionOverride === 'PAID'
+      ? event?.isPaid && isEventPriceValid(event)
+        ? `PAID ADMISSION (₹${event.price})`
+        : 'PAID ADMISSION'
+      : admissionOverride === 'FREE'
+      ? 'FREE ADMISSION'
+      : event?.isPaid && isEventPriceValid(event)
       ? `PAID ADMISSION (₹${event.price})`
       : event?.isPaid
       ? 'PAID EVENT'
@@ -337,7 +299,7 @@ export const EventPassPage: React.FC = () => {
                 pdf.setFontSize(16); pdf.setFont('helvetica', 'bold'); pdf.setTextColor(17, 24, 39);
                 pdf.text(reg.fullName || 'Student', col1, y); y += 6;
                 pdf.setFontSize(10); pdf.setFont('helvetica', 'normal'); pdf.setTextColor(75, 85, 99);
-                pdf.text(reg.email || '', col1, y);
+                if (reg.email) { pdf.text(reg.email, col1, y); }
                 if (reg.phone) { y += 5; pdf.setFontSize(9); pdf.text(reg.phone, col1, y); }
                 
                 // Pass ID (right column)
@@ -481,7 +443,7 @@ export const EventPassPage: React.FC = () => {
             <div>
               <p className="text-xs font-bold text-gray-400 uppercase tracking-wider mb-2">Issued To</p>
               <p className="text-2xl font-bold text-gray-900 mb-1">{reg.fullName}</p>
-              <p className="text-gray-600 font-medium">{reg.email}</p>
+              {reg.email && <p className="text-gray-600 font-medium">{reg.email}</p>}
               {reg.phone && <p className="text-gray-500 text-sm mt-1">{reg.phone}</p>}
             </div>
             <div>

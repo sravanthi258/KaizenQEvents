@@ -4,15 +4,15 @@
 
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { FieldValue } from 'firebase-admin/firestore';
-import { requireAuth } from '../_lib/authMiddleware.js';
-import { getAdminDb } from '../_lib/firebaseAdmin.js';
+import { requireAuth } from '../../_lib/authMiddleware.js';
+import { getAdminDb } from '../../_lib/firebaseAdmin.js';
 import {
   applySecurityHeaders,
   handleCors,
   readJsonBody,
   requireMethod,
   sendError,
-} from '../_lib/http.js';
+} from '../../_lib/http.js';
 import {
   cleanMultilineText,
   cleanText,
@@ -20,7 +20,7 @@ import {
   isValidTeamId,
   resolveTeamSizeLimits,
   validateHttpsUrl,
-} from '../_lib/validation.js';
+} from '../../_lib/validation.js';
 
 type SubmitOutcome =
   | { kind: 'ok'; submission: Record<string, unknown> }

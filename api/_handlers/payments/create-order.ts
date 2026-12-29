@@ -5,21 +5,21 @@
 
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { FieldValue } from 'firebase-admin/firestore';
-import { requireAuth } from '../_lib/authMiddleware.js';
-import { createCashfreeOrder, resolveSafeReturnUrl } from '../_lib/cashfree.js';
-import { evaluateCouponDocument, normalizeCouponCode } from '../_lib/coupons.js';
-import { getAdminDb } from '../_lib/firebaseAdmin.js';
+import { requireAuth } from '../../_lib/authMiddleware.js';
+import { createCashfreeOrder, resolveSafeReturnUrl } from '../../_lib/cashfree.js';
+import { evaluateCouponDocument, normalizeCouponCode } from '../../_lib/coupons.js';
+import { getAdminDb } from '../../_lib/firebaseAdmin.js';
 import {
   applySecurityHeaders,
   handleCors,
   readJsonBody,
   requireMethod,
   sendError,
-} from '../_lib/http.js';
-import { generateServerOrderId } from '../_lib/ids.js';
-import { enforceRateLimit, isHoneypotTriggered } from '../_lib/rateLimit.js';
-import { markOrderFailedOrExpired } from '../_lib/settlement.js';
-import { attachRequestId, recordMetric } from '../_lib/telemetry.js';
+} from '../../_lib/http.js';
+import { generateServerOrderId } from '../../_lib/ids.js';
+import { enforceRateLimit, isHoneypotTriggered } from '../../_lib/rateLimit.js';
+import { markOrderFailedOrExpired } from '../../_lib/settlement.js';
+import { attachRequestId, recordMetric } from '../../_lib/telemetry.js';
 
 function isValidEventId(value: unknown): value is string {
   if (typeof value !== 'string') return false;

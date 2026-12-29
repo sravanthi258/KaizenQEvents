@@ -3,15 +3,15 @@
 // Organizers/admins with `scope=all` receive a bounded list of teams & submissions.
 
 import type { VercelRequest, VercelResponse } from '@vercel/node';
-import { requireAuth } from '../_lib/authMiddleware.js';
-import { getAdminDb } from '../_lib/firebaseAdmin.js';
+import { requireAuth } from '../../_lib/authMiddleware.js';
+import { getAdminDb } from '../../_lib/firebaseAdmin.js';
 import {
   applySecurityHeaders,
   handleCors,
   requireMethod,
   sendError,
-} from '../_lib/http.js';
-import { isValidEventId } from '../_lib/validation.js';
+} from '../../_lib/http.js';
+import { isValidEventId } from '../../_lib/validation.js';
 
 function getQueryParam(req: VercelRequest, name: string): string {
   const raw = req.query?.[name];

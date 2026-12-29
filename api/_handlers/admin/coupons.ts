@@ -4,17 +4,17 @@
 
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { FieldValue } from 'firebase-admin/firestore';
-import { writeAuditLogInTx } from '../_lib/audit.js';
-import { requireAdmin } from '../_lib/authMiddleware.js';
-import { normalizeCouponCode } from '../_lib/coupons.js';
-import { getAdminDb } from '../_lib/firebaseAdmin.js';
+import { writeAuditLogInTx } from '../../_lib/audit.js';
+import { requireAdmin } from '../../_lib/authMiddleware.js';
+import { normalizeCouponCode } from '../../_lib/coupons.js';
+import { getAdminDb } from '../../_lib/firebaseAdmin.js';
 import {
   applySecurityHeaders,
   handleCors,
   readJsonBody,
   requireMethod,
   sendError,
-} from '../_lib/http.js';
+} from '../../_lib/http.js';
 
 type CouponOutcome =
   | { kind: 'ok'; status: number; coupon: Record<string, unknown> }

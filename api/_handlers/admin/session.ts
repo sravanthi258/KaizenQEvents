@@ -3,8 +3,8 @@
 // Returns authoritative permissions derived strictly from verified Firebase custom claims.
 
 import type { VercelRequest, VercelResponse } from '@vercel/node';
-import { requireOrganizerOrAdmin } from '../_lib/authMiddleware.js';
-import { applySecurityHeaders, handleCors, requireMethod } from '../_lib/http.js';
+import { requireOrganizerOrAdmin } from '../../_lib/authMiddleware.js';
+import { applySecurityHeaders, handleCors, requireMethod } from '../../_lib/http.js';
 
 const getAdminSession = requireOrganizerOrAdmin(async (_req, res, user) => {
   res.status(200).json({

@@ -4,23 +4,23 @@
 
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { FieldValue } from 'firebase-admin/firestore';
-import { writeAuditLogInTx } from '../_lib/audit.js';
-import { requireAdmin, requireOrganizerOrAdmin } from '../_lib/authMiddleware.js';
-import { publicCache } from '../_lib/cache.js';
-import { getAdminDb } from '../_lib/firebaseAdmin.js';
+import { writeAuditLogInTx } from '../../_lib/audit.js';
+import { requireAdmin, requireOrganizerOrAdmin } from '../../_lib/authMiddleware.js';
+import { publicCache } from '../../_lib/cache.js';
+import { getAdminDb } from '../../_lib/firebaseAdmin.js';
 import {
   applySecurityHeaders,
   handleCors,
   readJsonBody,
   requireMethod,
   sendError,
-} from '../_lib/http.js';
+} from '../../_lib/http.js';
 import {
   cleanMultilineText,
   cleanText,
   isValidEventId,
   validateHttpsUrl,
-} from '../_lib/validation.js';
+} from '../../_lib/validation.js';
 
 const ALLOWED_STATUSES = ['Open', 'Closed', 'Waitlist', 'Coming Soon'] as const;
 const ALLOWED_TYPES = ['event', 'hackathon'] as const;

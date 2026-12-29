@@ -4,23 +4,23 @@
 
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { FieldValue } from 'firebase-admin/firestore';
-import { requireAuth } from '../_lib/authMiddleware.js';
-import { getAdminDb } from '../_lib/firebaseAdmin.js';
+import { requireAuth } from '../../_lib/authMiddleware.js';
+import { getAdminDb } from '../../_lib/firebaseAdmin.js';
 import {
   applySecurityHeaders,
   handleCors,
   readJsonBody,
   requireMethod,
   sendError,
-} from '../_lib/http.js';
-import { enforceRateLimit, isHoneypotTriggered } from '../_lib/rateLimit.js';
-import { attachRequestId, recordMetric } from '../_lib/telemetry.js';
+} from '../../_lib/http.js';
+import { enforceRateLimit, isHoneypotTriggered } from '../../_lib/rateLimit.js';
+import { attachRequestId, recordMetric } from '../../_lib/telemetry.js';
 import {
   cleanText,
   isPastDeadline,
   isValidInviteCode,
   normalizeInviteCode,
-} from '../_lib/validation.js';
+} from '../../_lib/validation.js';
 
 type JoinTeamOutcome =
   | { kind: 'ok'; team: Record<string, unknown> }

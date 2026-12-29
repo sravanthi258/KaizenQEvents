@@ -4,23 +4,23 @@
 
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { FieldValue } from 'firebase-admin/firestore';
-import { requireAuth } from '../_lib/authMiddleware.js';
-import { getAdminDb } from '../_lib/firebaseAdmin.js';
+import { requireAuth } from '../../_lib/authMiddleware.js';
+import { getAdminDb } from '../../_lib/firebaseAdmin.js';
 import {
   applySecurityHeaders,
   handleCors,
   readJsonBody,
   requireMethod,
   sendError,
-} from '../_lib/http.js';
-import { generateServerInviteCode, generateServerTeamId } from '../_lib/ids.js';
+} from '../../_lib/http.js';
+import { generateServerInviteCode, generateServerTeamId } from '../../_lib/ids.js';
 import {
   cleanText,
   isHackathonEvent,
   isPastDeadline,
   isValidEventId,
   resolveTeamSizeLimits,
-} from '../_lib/validation.js';
+} from '../../_lib/validation.js';
 
 type CreateTeamOutcome =
   | { kind: 'ok'; team: Record<string, unknown> }

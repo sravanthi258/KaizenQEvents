@@ -3,17 +3,17 @@
 // checks caller ownership (`order.uid === user.uid` or admin), and settles atomically/idempotently.
 
 import type { VercelRequest, VercelResponse } from '@vercel/node';
-import { requireAuth } from '../_lib/authMiddleware.js';
-import { fetchCashfreeOrder, fetchCashfreePayments } from '../_lib/cashfree.js';
-import { getAdminDb } from '../_lib/firebaseAdmin.js';
+import { requireAuth } from '../../_lib/authMiddleware.js';
+import { fetchCashfreeOrder, fetchCashfreePayments } from '../../_lib/cashfree.js';
+import { getAdminDb } from '../../_lib/firebaseAdmin.js';
 import {
   applySecurityHeaders,
   handleCors,
   readJsonBody,
   requireMethod,
   sendError,
-} from '../_lib/http.js';
-import { markOrderFailedOrExpired, settlePaidOrder } from '../_lib/settlement.js';
+} from '../../_lib/http.js';
+import { markOrderFailedOrExpired, settlePaidOrder } from '../../_lib/settlement.js';
 
 const ORDER_ID_REGEX = /^kqe_ord_[a-f0-9]{16}$/;
 

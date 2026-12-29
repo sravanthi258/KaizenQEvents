@@ -3,11 +3,11 @@
 // Eliminates insecure browser-side JSONP <script> injection and normalizes responses.
 
 import type { VercelRequest, VercelResponse } from '@vercel/node';
-import { publicCache, sendNotModifiedIfMatch } from '../_lib/cache.js';
-import { applySecurityHeaders, handleCors, requireMethod, sendError } from '../_lib/http.js';
-import { enforceRateLimit } from '../_lib/rateLimit.js';
-import { withRetry } from '../_lib/retry.js';
-import { attachRequestId, recordMetric } from '../_lib/telemetry.js';
+import { publicCache, sendNotModifiedIfMatch } from '../../_lib/cache.js';
+import { applySecurityHeaders, handleCors, requireMethod, sendError } from '../../_lib/http.js';
+import { enforceRateLimit } from '../../_lib/rateLimit.js';
+import { withRetry } from '../../_lib/retry.js';
+import { attachRequestId, recordMetric } from '../../_lib/telemetry.js';
 
 const CERT_ID_PATTERN = /^[A-Za-z0-9_-]{4,64}$/;
 

@@ -6,17 +6,17 @@
 
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { FieldValue } from 'firebase-admin/firestore';
-import { writeAuditLogInTx } from '../_lib/audit.js';
-import { requireOrganizerOrAdmin } from '../_lib/authMiddleware.js';
-import { getAdminDb } from '../_lib/firebaseAdmin.js';
+import { writeAuditLogInTx } from '../../_lib/audit.js';
+import { requireOrganizerOrAdmin } from '../../_lib/authMiddleware.js';
+import { getAdminDb } from '../../_lib/firebaseAdmin.js';
 import {
   applySecurityHeaders,
   handleCors,
   readJsonBody,
   requireMethod,
   sendError,
-} from '../_lib/http.js';
-import { cleanText, isValidEventId, isValidTeamId } from '../_lib/validation.js';
+} from '../../_lib/http.js';
+import { cleanText, isValidEventId, isValidTeamId } from '../../_lib/validation.js';
 
 type ModerationAction =
   | 'lockTeam'

@@ -44,6 +44,26 @@
       "destination": "https://kaizen-q-events.firebaseapp.com/__/:path*"
     },
     {
+      "source": "/api/certificates/verify",
+      "destination": "/api/verify/certificates"
+    },
+    {
+      "source": "/api/passes/verify",
+      "destination": "/api/verify/passes"
+    },
+    {
+      "source": "/api/health",
+      "destination": "/api/ops/health"
+    },
+    {
+      "source": "/api/auth/me",
+      "destination": "/api/ops/auth-me"
+    },
+    {
+      "source": "/api/cron/cleanup-pending-orders",
+      "destination": "/api/ops/cleanup-pending-orders"
+    },
+    {
       "source": "/((?!api/).*)",
       "destination": "/index.html"
     }

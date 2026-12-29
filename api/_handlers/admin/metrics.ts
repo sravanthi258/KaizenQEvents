@@ -1,11 +1,11 @@
 // GET /api/admin/metrics — admin-only aggregate operational metrics (zero PII or secrets).
 
 import type { VercelRequest, VercelResponse } from '@vercel/node';
-import { requireAdmin } from '../_lib/authMiddleware.js';
-import { backgroundQueue } from '../_lib/backgroundQueue.js';
-import { publicCache } from '../_lib/cache.js';
-import { applySecurityHeaders, handleCors, requireMethod } from '../_lib/http.js';
-import { getMetricsSnapshot } from '../_lib/telemetry.js';
+import { requireAdmin } from '../../_lib/authMiddleware.js';
+import { backgroundQueue } from '../../_lib/backgroundQueue.js';
+import { publicCache } from '../../_lib/cache.js';
+import { applySecurityHeaders, handleCors, requireMethod } from '../../_lib/http.js';
+import { getMetricsSnapshot } from '../../_lib/telemetry.js';
 
 const metricsHandler = requireAdmin(async (_req, res) => {
   res.status(200).json({

@@ -2,14 +2,14 @@
 // Admin-only immutable audit log viewer (bounded read).
 
 import type { VercelRequest, VercelResponse } from '@vercel/node';
-import { requireAdmin } from '../_lib/authMiddleware.js';
-import { getAdminDb } from '../_lib/firebaseAdmin.js';
+import { requireAdmin } from '../../_lib/authMiddleware.js';
+import { getAdminDb } from '../../_lib/firebaseAdmin.js';
 import {
   applySecurityHeaders,
   handleCors,
   requireMethod,
   sendError,
-} from '../_lib/http.js';
+} from '../../_lib/http.js';
 
 const getAuditLogsHandler = requireAdmin(async (req, res) => {
   try {

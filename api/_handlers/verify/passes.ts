@@ -3,11 +3,11 @@
 // SECURITY: Never returns PII such as email, phone, college, branch, year, or payment IDs.
 
 import type { VercelRequest, VercelResponse } from '@vercel/node';
-import { publicCache, sendNotModifiedIfMatch } from '../_lib/cache.js';
-import { getAdminDb } from '../_lib/firebaseAdmin.js';
-import { applySecurityHeaders, handleCors, requireMethod, sendError } from '../_lib/http.js';
-import { enforceRateLimit } from '../_lib/rateLimit.js';
-import { attachRequestId, recordMetric } from '../_lib/telemetry.js';
+import { publicCache, sendNotModifiedIfMatch } from '../../_lib/cache.js';
+import { getAdminDb } from '../../_lib/firebaseAdmin.js';
+import { applySecurityHeaders, handleCors, requireMethod, sendError } from '../../_lib/http.js';
+import { enforceRateLimit } from '../../_lib/rateLimit.js';
+import { attachRequestId, recordMetric } from '../../_lib/telemetry.js';
 
 const TICKET_ID_PATTERN = /^[A-Za-z0-9-]{4,40}$/;
 

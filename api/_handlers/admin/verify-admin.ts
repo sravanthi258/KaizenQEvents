@@ -3,8 +3,8 @@
 // student and organizer accounts (403). Succeeds only for verified `admin` custom claim.
 
 import type { VercelRequest, VercelResponse } from '@vercel/node';
-import { requireAdmin } from '../_lib/authMiddleware.js';
-import { applySecurityHeaders, handleCors, requireMethod } from '../_lib/http.js';
+import { requireAdmin } from '../../_lib/authMiddleware.js';
+import { applySecurityHeaders, handleCors, requireMethod } from '../../_lib/http.js';
 
 const verifyAdmin = requireAdmin(async (_req, res, user) => {
   res.status(200).json({

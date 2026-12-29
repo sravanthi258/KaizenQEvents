@@ -47,8 +47,9 @@ export interface VerifyPaymentResponse {
 }
 
 /**
- * Server-authoritative payment & coupon client backed by Vercel Serverless Functions (`/api/*`).
- * Never trusts client-supplied amounts, discounts, or payment confirmation statuses.
+ * Server-authoritative coupon validation client.
+ * Online payment gateway (Cashfree) is disabled — paid checkout and verification
+ * fail closed immediately without making external payment requests.
  */
 export const paymentService = {
   validateCoupon: async (
@@ -70,40 +71,11 @@ export const paymentService = {
     }
   },
 
-  createOrder: async (data: CreateOrderPayload): Promise<CashfreeOrderResponse> => {
-    try {
-      // Never pass client-supplied amount/price/discount fields to the backend.
-      return await apiFetch<CashfreeOrderResponse>('/api/payments/create-order', {
-        method: 'POST',
-        body: JSON.stringify({
-          eventId: data.eventId,
-          fullName: data.fullName,
-          email: data.email,
-          phone: data.phone,
-          year: data.year,
-          college: data.college,
-          branch: data.branch,
-          couponCode: data.couponCode || '',
-          returnUrl: data.returnUrl,
-        }),
-      });
-    } catch (error) {
-      throw new Error(
-        error instanceof Error ? error.message : 'Payment initiation failed.'
-      );
-    }
+  createOrder: async (_data: CreateOrderPayload): Promise<CashfreeOrderResponse> => {
+    throw new Error('Online payments disabled');
   },
 
-  verifyPayment: async (orderId: string): Promise<VerifyPaymentResponse> => {
-    try {
-      return await apiFetch<VerifyPaymentResponse>('/api/payments/verify', {
-        method: 'POST',
-        body: JSON.stringify({ orderId }),
-      });
-    } catch (error) {
-      throw new Error(
-        error instanceof Error ? error.message : 'Payment verification failed.'
-      );
-    }
+  verifyPayment: async (_orderId: string): Promise<VerifyPaymentResponse> => {
+    throw new Error('Online payments disabled');
   },
 };

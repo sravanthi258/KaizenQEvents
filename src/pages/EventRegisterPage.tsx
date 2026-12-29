@@ -5,7 +5,7 @@ import {
   User, Mail, Phone, GraduationCap, Building, BookOpen, KeyRound, AlertCircle
 } from 'lucide-react';
 import { paymentService, type CouponValidationResponse } from '../services';
-import { eventCatalogService, getEventDurationLabel, isEventPriceValid } from '../services/eventCatalogService';
+import { eventCatalogService, getEventDurationLabel } from '../services/eventCatalogService';
 import { registrationService, type RegistrationPayload } from '../services/registration';
 import type { Event } from '../types';
 import { Button, Badge, Skeleton, EmptyState } from '../components/ui';
@@ -46,8 +46,6 @@ const EventRegisterPage: React.FC = () => {
   const [couponResult, setCouponResult] = useState<CouponValidationResponse | null>(null);
   const [couponChecking, setCouponChecking] = useState(false);
   const [couponError, setCouponError] = useState('');
-  const [pendingOrderId, setPendingOrderId] = useState<string | null>(null);
-  const [verifyingPending, setVerifyingPending] = useState(false);
   const [paidAmount, setPaidAmount] = useState<number | null>(null);
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -154,23 +152,6 @@ const EventRegisterPage: React.FC = () => {
       couponCode: couponCode.trim(),
     };
 
-    const cacheConfirmedLocally = (confirmedTicketId: string) => {
-      try {
-        const userKey = `kqe_user_regs_${payload.email.toLowerCase()}`;
-        const userRegs: RegistrationPayload[] = JSON.parse(localStorage.getItem(userKey) || '[]');
-        const filtered = userRegs.filter((r) => r.eventId !== event.id);
-        filtered.unshift({
-          ...payload,
-          email: payload.email.toLowerCase(),
-          ticketId: confirmedTicketId,
-          timestamp: new Date().toISOString(),
-        });
-        localStorage.setItem(userKey, JSON.stringify(filtered));
-      } catch {
-        // Non-blocking cache update
-      }
-    };
-
     try {
       if (event.isPaid) {
         // If server already verified a 100%-off coupon, route through authoritative free registration API
@@ -186,93 +167,10 @@ const EventRegisterPage: React.FC = () => {
           return;
         }
 
-        // Fail closed if paid event pricing is missing or invalid (never fall back to a hardcoded price)
-        if (!isEventPriceValid(event)) {
-          setAuthError('Payment configuration error: This event does not have a valid verified price configured. Payment was not initiated.');
-          setSubmitting(false);
-          return;
-        }
-
-        const returnUrl = window.location.protocol === 'https:'
-          ? window.location.href
-          : `https://kaizenqevents.click/events/${event.id}/register`;
-
-        // Handle server-authoritative Cashfree order creation
-        const orderInfo = await paymentService.createOrder({
-          ...payload,
-          returnUrl,
-        });
-
-        // Handle case where a 100%-off coupon was submitted directly without clicking Verify first
-        if (!orderInfo.requiresPayment && orderInfo.finalAmount === 0) {
-          const result = await registrationService.submitFreeRegistrationServer({
-            ...payload,
-            couponCode: orderInfo.couponCode || payload.couponCode,
-          });
-          setTicketId(result.ticketId);
-          setPaidAmount(0);
-          setSubmitting(false);
-          setSubmitted(true);
-          return;
-        }
-
-        if (!orderInfo.orderId || !orderInfo.paymentSessionId) {
-          throw new Error('Payment session could not be initialized. Please try again.');
-        }
-
-        const cashfreeFactory = (window as unknown as {
-          Cashfree?: (config: { mode: 'production' | 'sandbox' }) => {
-            checkout: (options: {
-              paymentSessionId: string;
-              redirectTarget?: string;
-            }) => Promise<{
-              error?: { message?: string };
-              redirect?: boolean;
-              paymentDetails?: { paymentMessage?: string };
-            }>;
-          };
-        }).Cashfree;
-
-        if (!cashfreeFactory) {
-          throw new Error('Cashfree payment SDK failed to load. Please refresh and try again.');
-        }
-
-        const cashfreeMode: 'production' | 'sandbox' =
-          import.meta.env.VITE_CASHFREE_MODE === 'sandbox' ? 'sandbox' : 'production';
-        const cashfree = cashfreeFactory({ mode: cashfreeMode });
-        const checkoutResult = await cashfree.checkout({
-          paymentSessionId: orderInfo.paymentSessionId,
-          redirectTarget: '_modal',
-        });
-
-        if (checkoutResult.error) {
-          setAuthError(checkoutResult.error.message || 'Payment failed or was cancelled. Please try again.');
-          setSubmitting(false);
-          return;
-        }
-
-        // Never trust the modal callback alone — verify payment server-side with Cashfree
-        const verified = await paymentService.verifyPayment(orderInfo.orderId);
-
-        if (verified.status === 'paid') {
-          const confirmedTicketId = verified.ticketId || orderInfo.orderId;
-          cacheConfirmedLocally(confirmedTicketId);
-          setTicketId(confirmedTicketId);
-          setPaidAmount(verified.amountPaid ?? orderInfo.amount ?? null);
-          setPendingOrderId(null);
-          setSubmitting(false);
-          setSubmitted(true);
-          return;
-        }
-
-        if (verified.status === 'pending') {
-          setPendingOrderId(orderInfo.orderId);
-          setSubmitting(false);
-          return;
-        }
-
-        setAuthError(verified.message || 'Payment could not be confirmed. Please contact support with your Order ID.');
+        // Online payment gateway is disabled; fail closed on paid checkout
+        setAuthError('Online payments disabled');
         setSubmitting(false);
+        return;
       } else {
         // Authoritative server-side Free Registration Flow
         const result = await registrationService.submitFreeRegistrationServer(payload);
@@ -284,31 +182,6 @@ const EventRegisterPage: React.FC = () => {
     } catch (err: any) {
       setAuthError(err.message || 'Enrollment Failed. We couldn\'t submit your enrollment right now. Please try again.');
       setSubmitting(false);
-    }
-  };
-
-  const handleCheckPendingStatus = async () => {
-    if (!pendingOrderId) return;
-    setVerifyingPending(true);
-    setAuthError('');
-    try {
-      const verified = await paymentService.verifyPayment(pendingOrderId);
-      if (verified.status === 'paid') {
-        const confirmedTicketId = verified.ticketId || pendingOrderId;
-        setTicketId(confirmedTicketId);
-        setPaidAmount(verified.amountPaid ?? null);
-        setPendingOrderId(null);
-        setSubmitted(true);
-      } else if (verified.status === 'pending') {
-        setAuthError('Your payment is still being processed by the bank. Please check again in a few seconds.');
-      } else {
-        setPendingOrderId(null);
-        setAuthError(verified.message || 'Payment was not completed.');
-      }
-    } catch (err: any) {
-      setAuthError(err.message || 'Unable to check payment status right now.');
-    } finally {
-      setVerifyingPending(false);
     }
   };
 
@@ -506,36 +379,6 @@ const EventRegisterPage: React.FC = () => {
               </Button>
               <Button variant="secondary" onClick={() => setSubmitted(false)}>
                 Register Another Attendee
-              </Button>
-            </div>
-          </div>
-        ) : pendingOrderId ? (
-          <div className="bg-white rounded-2xl border border-[#FFE082] p-8 text-center shadow-sm space-y-5">
-            <div className="w-16 h-16 bg-[#FFF8E1] text-[#B78103] rounded-full flex items-center justify-center mx-auto">
-              <Clock size={32} />
-            </div>
-            <div>
-              <h2 className="text-2xl font-bold text-[#1A1A2E]">Payment Processing</h2>
-              <p className="text-sm text-[#5F6368] mt-1">
-                We are waiting for final confirmation from Cashfree for Order ID{' '}
-                <span className="font-mono font-semibold text-[#1A1A2E]">{pendingOrderId}</span>.
-              </p>
-            </div>
-            {authError && (
-              <div className="p-3 rounded-xl text-xs bg-[#FFEBEE] text-[#C62828] border border-[#FFCDD2] max-w-md mx-auto">
-                {authError}
-              </div>
-            )}
-            <div className="flex flex-wrap justify-center gap-3">
-              <Button
-                variant="primary"
-                loading={verifyingPending}
-                onClick={handleCheckPendingStatus}
-              >
-                Check Payment Status
-              </Button>
-              <Button variant="secondary" onClick={() => navigate('/dashboard')}>
-                Go to Dashboard
               </Button>
             </div>
           </div>
@@ -816,20 +659,32 @@ const EventRegisterPage: React.FC = () => {
 
                   {/* Submit Button */}
                   <div className="pt-4">
+                    {event.isPaid && !(couponResult?.valid && couponResult.isFree) && (
+                      <div className="mb-3 p-3 rounded-xl text-xs font-semibold bg-[#FFF8E1] text-[#B78103] border border-[#FFE082] flex items-center gap-2">
+                        <AlertCircle size={15} className="shrink-0" />
+                        <span>Online payments disabled</span>
+                      </div>
+                    )}
                     <Button
-                      type={CLOSED_REGISTRATION_FORM_EVENT_IDS.includes(event.id) ? "button" : "submit"}
-                      variant={CLOSED_REGISTRATION_FORM_EVENT_IDS.includes(event.id) ? "secondary" : "primary"}
+                      type={CLOSED_REGISTRATION_FORM_EVENT_IDS.includes(event.id) || (event.isPaid && !(couponResult?.valid && couponResult.isFree)) ? "button" : "submit"}
+                      variant={CLOSED_REGISTRATION_FORM_EVENT_IDS.includes(event.id) || (event.isPaid && !(couponResult?.valid && couponResult.isFree)) ? "secondary" : "primary"}
                       size="lg"
                       fullWidth
                       loading={submitting}
-                      disabled={CLOSED_REGISTRATION_FORM_EVENT_IDS.includes(event.id) || submitting}
+                      disabled={CLOSED_REGISTRATION_FORM_EVENT_IDS.includes(event.id) || (event.isPaid && !(couponResult?.valid && couponResult.isFree)) || submitting}
                       id="submit-registration-btn"
                     >
-                      {CLOSED_REGISTRATION_FORM_EVENT_IDS.includes(event.id) ? 'Registrations Closed' : 'Submit Registration'}
+                      {CLOSED_REGISTRATION_FORM_EVENT_IDS.includes(event.id)
+                        ? 'Registrations Closed'
+                        : event.isPaid && !(couponResult?.valid && couponResult.isFree)
+                        ? 'Online payments disabled'
+                        : 'Submit Registration'}
                     </Button>
                     <p className="text-center text-xs text-[#9AA0A6] mt-3">
                       {CLOSED_REGISTRATION_FORM_EVENT_IDS.includes(event.id)
                         ? 'Registration for this bootcamp is now closed.'
+                        : event.isPaid && !(couponResult?.valid && couponResult.isFree)
+                        ? 'Online payments disabled. Free event registrations remain open.'
                         : 'By registering, you agree to receive event updates & confirmation details.'}
                     </p>
                   </div>

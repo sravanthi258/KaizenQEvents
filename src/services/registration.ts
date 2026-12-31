@@ -54,6 +54,17 @@ export interface FreeRegistrationServerResponse {
   couponCode: string;
 }
 
+export interface MyRegistrationsServerResponse {
+  ok: true;
+  registrations: Array<
+    RegistrationPayload & {
+      status?: string;
+      paymentStatus?: string;
+      amountPaid?: number;
+    }
+  >;
+}
+
 export const registrationService = {
   /**
    * Authoritative server-side free registration & 100%-off coupon redemption.
@@ -102,95 +113,132 @@ export const registrationService = {
     };
   },
   /**
-   * Fetch registered bootcamps for a specific user email directly from Google Sheets
-   * to ensure data is permanently synced across all devices without needing a backend.
+   * Authoritative server-side lookup of the signed-in user's active registrations.
+   * Uses `GET /api/registrations/mine` verified by the Firebase ID token UID.
+   */
+  getMyRegistrationsServer: async (): Promise<RegistrationPayload[]> => {
+    const response = await apiFetch<MyRegistrationsServerResponse>('/api/registrations/mine', {
+      method: 'GET',
+    });
+    if (!response || !Array.isArray(response.registrations)) {
+      throw new Error('Invalid registrations response from server.');
+    }
+    return response.registrations.map((reg) => ({
+      eventId: reg.eventId,
+      eventTitle: reg.eventTitle,
+      fullName: reg.fullName || 'Student',
+      email: (reg.email || '').toLowerCase(),
+      phone: reg.phone || '',
+      year: reg.year || '',
+      college: reg.college || '',
+      branch: reg.branch || '',
+      ticketId: reg.ticketId || undefined,
+      timestamp: reg.timestamp || undefined,
+    }));
+  },
+
+  /**
+   * Fetch registered events for the signed-in user.
+   * 1. Queries the authoritative server-side API (`GET /api/registrations/mine`) scoped by UID
+   *    so registrations work across browsers, devices, and Preview URLs (not just per-origin localStorage).
+   * 2. Best-effort merges any legacy Google Sheets rows for event IDs not yet present in Firestore.
+   * 3. Falls back to localStorage ONLY if the backend API request fails (e.g., offline).
    */
   getUserRegistrations: async (email: string): Promise<RegistrationPayload[]> => {
-    if (!email) return [];
-    
+    const emailLower = (email || '').toLowerCase().trim();
+    const cacheKey = emailLower ? `kqe_user_regs_${emailLower}` : '';
+
+    let serverSucceeded = false;
+    let serverRegs: RegistrationPayload[] = [];
     try {
-      // 1. Fetch from Google Sheets (Single Source of Truth)
-      // We import it dynamically to avoid circular dependencies if any
-      const { GoogleSheetsService } = await import('./googleSheetsService');
-      const data = await GoogleSheetsService.getAllDashboardData();
-      
-      const emailLower = email.toLowerCase();
-      
-      const findRegs = (sheetData: any[], eventId: string, eventTitle: string) => {
-        return sheetData
-          .filter(row => {
-            // Find any key that might contain the email
-            const emailKey = Object.keys(row).find(k => k.toLowerCase().includes('email'));
-            if (emailKey && row[emailKey]) {
-              return row[emailKey].toLowerCase().trim() === emailLower;
-            }
-            return false;
-          })
-          .map(row => {
-            const ticketKey = Object.keys(row).find(k => k.toLowerCase().includes('ticket'));
-            return {
-              eventId,
-              eventTitle,
-              fullName: row['Full Name'] || row['Name'] || 'Student',
-              email: emailLower,
-              phone: row['Phone'] || row['WhatsApp Number'] || '',
-              year: row['Year'] || '',
-              college: row['College'] || row['University'] || '',
-              branch: row['Branch'] || '',
-              ticketId: ticketKey ? row[ticketKey] : undefined,
-              timestamp: row['Timestamp'] || new Date().toISOString()
-            } as RegistrationPayload;
-          });
-      };
-
-      const userRegs: RegistrationPayload[] = [
-        ...findRegs(data.genAI, 'GENERATIVE AI', 'Generative AI Masterclass'),
-        ...findRegs(data.pythonAI, 'PYTHON', 'Python with AI Bootcamp'),
-        ...findRegs(data.gitGitHub, 'GITHUB', 'Git & GitHub Bootcamp'),
-        ...findRegs(data.javaAI, 'JAVA', 'Java with AI Bootcamp'),
-        ...findRegs(data.agenticAI || [], 'AGENTIC_AI', 'Generative AI + Agentic AI Engineering'),
-      ];
-
-      // Sort by timestamp descending
-      userRegs.sort((a, b) => {
-        const timeA = a.timestamp ? new Date(a.timestamp).getTime() : 0;
-        const timeB = b.timestamp ? new Date(b.timestamp).getTime() : 0;
-        return timeB - timeA;
-      });
-
-      // Deduplicate by eventId (keep the latest one)
-      const uniqueRegsMap = new Map<string, RegistrationPayload>();
-      userRegs.forEach(reg => {
-        if (!uniqueRegsMap.has(reg.eventId)) {
-          uniqueRegsMap.set(reg.eventId, reg);
-        }
-      });
-      
-      const deduplicatedRegs = Array.from(uniqueRegsMap.values());
-
-      if (deduplicatedRegs.length > 0) {
-        // Cache locally so it loads instantly next time
-        try {
-          localStorage.setItem(`kqe_user_regs_${emailLower}`, JSON.stringify(deduplicatedRegs));
-        } catch {}
-        return deduplicatedRegs;
-      }
-      
-      // If we got nothing from sheets (e.g. sheets are private), fallback to local storage
-      const cached = localStorage.getItem(`kqe_user_regs_${emailLower}`);
-      if (cached) return JSON.parse(cached);
-      
-      return [];
-
+      serverRegs = await registrationService.getMyRegistrationsServer();
+      serverSucceeded = true;
     } catch (err) {
-      console.error('Error fetching user registrations from Sheets:', err);
-      // Fallback to local storage if offline/error
+      console.warn('Unable to load registrations from server API:', err);
+    }
+
+    let sheetsRegs: RegistrationPayload[] = [];
+    if (emailLower) {
       try {
-        const cached = localStorage.getItem(`kqe_user_regs_${email.toLowerCase()}`);
+        const { GoogleSheetsService } = await import('./googleSheetsService');
+        const data = await GoogleSheetsService.getAllDashboardData();
+
+        const findRegs = (sheetData: any[], eventId: string, eventTitle: string) => {
+          return sheetData
+            .filter((row) => {
+              const emailKey = Object.keys(row).find((k) => k.toLowerCase().includes('email'));
+              if (emailKey && row[emailKey]) {
+                return row[emailKey].toLowerCase().trim() === emailLower;
+              }
+              return false;
+            })
+            .map((row) => {
+              const ticketKey = Object.keys(row).find((k) => k.toLowerCase().includes('ticket'));
+              return {
+                eventId,
+                eventTitle,
+                fullName: row['Full Name'] || row['Name'] || 'Student',
+                email: emailLower,
+                phone: row['Phone'] || row['WhatsApp Number'] || '',
+                year: row['Year'] || '',
+                college: row['College'] || row['University'] || '',
+                branch: row['Branch'] || '',
+                ticketId: ticketKey ? row[ticketKey] : undefined,
+                timestamp: row['Timestamp'] || new Date().toISOString(),
+              } as RegistrationPayload;
+            });
+        };
+
+        sheetsRegs = [
+          ...findRegs(data.genAI, 'GENERATIVE AI', 'Generative AI Masterclass'),
+          ...findRegs(data.pythonAI, 'PYTHON', 'Python with AI Bootcamp'),
+          ...findRegs(data.gitGitHub, 'GITHUB', 'Git & GitHub Bootcamp'),
+          ...findRegs(data.javaAI, 'JAVA', 'Java with AI Bootcamp'),
+          ...findRegs(data.agenticAI || [], 'AGENTIC_AI', 'Generative AI + Agentic AI Engineering'),
+        ];
+      } catch (err) {
+        console.warn('Error fetching legacy registrations from Sheets:', err);
+      }
+    }
+
+    // Merge by eventId: authoritative server Firestore registrations ALWAYS win.
+    const uniqueRegsMap = new Map<string, RegistrationPayload>();
+    for (const reg of serverRegs) {
+      if (reg.eventId && !uniqueRegsMap.has(reg.eventId)) {
+        uniqueRegsMap.set(reg.eventId, reg);
+      }
+    }
+    for (const reg of sheetsRegs) {
+      if (reg.eventId && !uniqueRegsMap.has(reg.eventId)) {
+        uniqueRegsMap.set(reg.eventId, reg);
+      }
+    }
+
+    const mergedRegs = Array.from(uniqueRegsMap.values());
+    mergedRegs.sort((a, b) => {
+      const timeA = a.timestamp ? new Date(a.timestamp).getTime() : 0;
+      const timeB = b.timestamp ? new Date(b.timestamp).getTime() : 0;
+      return timeB - timeA;
+    });
+
+    if (serverSucceeded || mergedRegs.length > 0) {
+      if (cacheKey) {
+        try {
+          localStorage.setItem(cacheKey, JSON.stringify(mergedRegs));
+        } catch {}
+      }
+      return mergedRegs;
+    }
+
+    // Only fall back to localStorage when the authoritative server API was unreachable.
+    if (cacheKey) {
+      try {
+        const cached = localStorage.getItem(cacheKey);
         if (cached) return JSON.parse(cached);
       } catch {}
-      return [];
     }
+
+    return [];
   },
 
   /**

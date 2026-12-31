@@ -37,17 +37,21 @@ const DashboardPage: React.FC = () => {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
+    let active = true;
+
     async function loadUserData() {
-      if (!user?.email) {
-        setMatchedEvents([]);
-        setLoading(false);
+      if (!user?.uid && !user?.email) {
+        if (active) {
+          setMatchedEvents([]);
+          setLoading(false);
+        }
         return;
       }
 
-      setLoading(true);
+      if (active) setLoading(true);
       try {
         const [userRegs, catalogResult] = await Promise.all([
-          registrationService.getUserRegistrations(user.email),
+          registrationService.getUserRegistrations(user.email || ''),
           eventCatalogService.loadPublishedEvents(),
         ]);
 
@@ -74,17 +78,21 @@ const DashboardPage: React.FC = () => {
           })
         );
 
-        setMatchedEvents(mapped);
+        if (active) setMatchedEvents(mapped);
       } catch (err) {
         console.warn('Dashboard data load error:', err);
-        setMatchedEvents([]);
+        if (active) setMatchedEvents([]);
       } finally {
-        setLoading(false);
+        if (active) setLoading(false);
       }
     }
 
     loadUserData();
-  }, [user]);
+
+    return () => {
+      active = false;
+    };
+  }, [user?.uid, user?.email]);
 
   const getInitials = (name?: string) => {
     if (!name) return 'U';

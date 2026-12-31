@@ -60,6 +60,10 @@
       "destination": "/api/ops/auth-me"
     },
     {
+      "source": "/api/registrations/mine",
+      "destination": "/api/ops/my-registrations"
+    },
+    {
       "source": "/api/cron/cleanup-pending-orders",
       "destination": "/api/ops/cleanup-pending-orders"
     },

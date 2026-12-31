@@ -3,9 +3,41 @@ export function cn(...classes: (string | boolean | undefined | null)[]): string 
   return classes.filter(Boolean).join(' ');
 }
 
+const ISO_DATE_ONLY_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
+
+/**
+ * Parse a date string into a local Date without UTC off-by-one shifts.
+ * Date-only `YYYY-MM-DD` strings are constructed in local calendar time.
+ */
+export function parseLocalDate(dateStr?: string | null): Date | null {
+  if (!dateStr || typeof dateStr !== 'string') return null;
+  const trimmed = dateStr.trim();
+  if (!trimmed) return null;
+
+  const dateOnlyMatch = ISO_DATE_ONLY_RE.exec(trimmed);
+  if (dateOnlyMatch) {
+    const year = Number(dateOnlyMatch[1]);
+    const month = Number(dateOnlyMatch[2]);
+    const day = Number(dateOnlyMatch[3]);
+    const parsed = new Date(year, month - 1, day);
+    if (
+      parsed.getFullYear() === year &&
+      parsed.getMonth() === month - 1 &&
+      parsed.getDate() === day
+    ) {
+      return parsed;
+    }
+    return null;
+  }
+
+  const parsed = new Date(trimmed);
+  return Number.isFinite(parsed.getTime()) ? parsed : null;
+}
+
 // Format a date string to readable format
 export function formatDate(dateStr: string): string {
-  const date = new Date(dateStr);
+  const date = parseLocalDate(dateStr);
+  if (!date) return 'Date TBA';
   return date.toLocaleDateString('en-IN', {
     weekday: 'long',
     year: 'numeric',
@@ -14,9 +46,10 @@ export function formatDate(dateStr: string): string {
   });
 }
 
-// Format short date
+// Format short date (e.g. "15 Feb 2027")
 export function formatShortDate(dateStr: string): string {
-  const date = new Date(dateStr);
+  const date = parseLocalDate(dateStr);
+  if (!date) return 'Date TBA';
   return date.toLocaleDateString('en-IN', {
     month: 'short',
     day: 'numeric',
@@ -24,28 +57,54 @@ export function formatShortDate(dateStr: string): string {
   });
 }
 
-// Format date range (e.g. "21 – 23 Sep 2026")
-export function formatDateRange(startDateStr: string, endDateStr?: string): string {
-  if (!endDateStr || startDateStr === endDateStr) {
-    return formatShortDate(startDateStr);
+// Format date range (e.g. "15 February 2027" or "21 – 23 Sep 2026")
+export function formatDateRange(startDateStr?: string, endDateStr?: string): string {
+  const start = parseLocalDate(startDateStr);
+  if (!start) return 'Date TBA';
+
+  const end = parseLocalDate(endDateStr);
+  if (
+    !end ||
+    (start.getFullYear() === end.getFullYear() &&
+      start.getMonth() === end.getMonth() &&
+      start.getDate() === end.getDate())
+  ) {
+    const day = start.getDate();
+    const month = start.toLocaleDateString('en-IN', { month: 'long' });
+    const year = start.getFullYear();
+    return `${day} ${month} ${year}`;
   }
-  const start = new Date(startDateStr);
-  const end = new Date(endDateStr);
+
   const startMonth = start.toLocaleDateString('en-IN', { month: 'short' });
   const endMonth = end.toLocaleDateString('en-IN', { month: 'short' });
   const startDay = start.getDate();
   const endDay = end.getDate();
-  const year = end.getFullYear();
+  const startYear = start.getFullYear();
+  const endYear = end.getFullYear();
 
-  if (startMonth === endMonth) {
-    return `${startDay} – ${endDay} ${startMonth} ${year}`;
+  if (startYear !== endYear) {
+    return `${startDay} ${startMonth} ${startYear} – ${endDay} ${endMonth} ${endYear}`;
   }
-  return `${startDay} ${startMonth} – ${endDay} ${endMonth} ${year}`;
+  if (startMonth === endMonth) {
+    return `${startDay} – ${endDay} ${startMonth} ${startYear}`;
+  }
+  return `${startDay} ${startMonth} – ${endDay} ${endMonth} ${startYear}`;
+}
+
+// Format start/end time range consistently (e.g. "06:00 PM – 07:00 PM")
+export function formatTimeRange(startTime?: string, endTime?: string): string {
+  const start = (startTime || '').trim();
+  const end = (endTime || '').trim();
+  if (start && end) return `${start} – ${end}`;
+  if (start) return start;
+  if (end) return end;
+  return 'Time TBA';
 }
 
 // Format just month + day
 export function formatMonthDay(dateStr: string): { month: string; day: string } {
-  const date = new Date(dateStr);
+  const date = parseLocalDate(dateStr);
+  if (!date) return { month: 'TBA', day: '--' };
   return {
     month: date.toLocaleDateString('en-IN', { month: 'short' }),
     day: date.getDate().toString(),
@@ -54,8 +113,10 @@ export function formatMonthDay(dateStr: string): { month: string; day: string } 
 
 // Get relative time label
 export function getEventTimeLabel(dateStr: string): string {
+  const eventDate = parseLocalDate(dateStr);
+  if (!eventDate) return 'Date TBA';
   const now = new Date();
-  const eventDate = new Date(dateStr);
+  now.setHours(0, 0, 0, 0);
   const diffMs = eventDate.getTime() - now.getTime();
   const diffDays = Math.ceil(diffMs / 86400000);
 

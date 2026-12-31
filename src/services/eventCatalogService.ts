@@ -1,6 +1,7 @@
 import { collection, doc, getDoc, getDocs, query, where } from 'firebase/firestore';
 import { db } from './firebase';
 import { events as staticEvents } from '../data/events';
+import { parseLocalDate } from '../utils';
 import type { Event, EventMode, EventType, SearchFilters } from '../types';
 
 export type EventDataSource = 'firestore' | 'merged' | 'config-fallback';
@@ -42,23 +43,41 @@ export function getEventMode(event: Event): EventMode {
 
 /**
  * Human-readable duration label derived from event date range or schedule length.
- * Fixes the legacy `event.id === 'evt-001'` check.
+ * Fixes the legacy `event.id === 'evt-001'` check and avoids UTC date shifts.
  */
 export function getEventDurationLabel(event: Event): string {
   const isHackathon = getEventType(event) === 'hackathon';
-  if (event.endDate && event.date && event.endDate !== event.date) {
-    const start = new Date(event.date);
-    const end = new Date(event.endDate);
+  const noun = isHackathon ? 'Hackathon' : event.category === 'Workshop' ? 'Workshop' : 'Bootcamp';
+  const start = parseLocalDate(event.date);
+  const end = parseLocalDate(event.endDate || event.date);
+
+  if (start && end) {
     const diffDays = Math.round((end.getTime() - start.getTime()) / 86400000) + 1;
     const scheduleDays = event.schedule?.length || 0;
     const days = scheduleDays > diffDays && scheduleDays <= 14 ? scheduleDays : diffDays;
     if (Number.isFinite(days) && days > 0) {
-      const noun = isHackathon ? 'Hackathon' : event.category === 'Workshop' ? 'Workshop' : 'Bootcamp';
       return `${days} ${days === 1 ? 'Day' : 'Days'} ${noun}`;
     }
   }
   if (isHackathon) return 'Hackathon';
   return event.category;
+}
+
+/**
+ * Consistent human-readable venue/mode label derived from the event document.
+ */
+export function getEventLocationLabel(event: Event): string {
+  const mode = getEventMode(event);
+  if (event.venue?.name && event.venue.name.trim() && event.venue.name.trim() !== 'TBA') {
+    return event.venue.name.trim();
+  }
+  if (mode === 'online') {
+    return 'Online Live Workshop (Google Meet / Zoom)';
+  }
+  if (mode === 'hybrid') {
+    return event.city ? `Hybrid (${event.city})` : 'Hybrid Mode';
+  }
+  return event.city || 'In-Person Event';
 }
 
 /**

@@ -4,13 +4,16 @@ import { QRCodeCanvas } from 'qrcode.react';
 import type { RegistrationPayload } from '../services/registration';
 import { verifyPassByTicketId } from '../services/passService';
 import type { Event } from '../types';
-import { formatDateRange } from '../utils';
-import { isEventPriceValid } from '../services/eventCatalogService';
+import { formatDateRange, formatTimeRange } from '../utils';
+import {
+  eventCatalogService,
+  getEventDurationLabel,
+  getEventLocationLabel,
+  isEventPriceValid,
+} from '../services/eventCatalogService';
 import { SEO } from '../components/SEO';
 import { CheckCircle2, Award, Printer, ArrowLeft, Share2, Download } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
-
-import { events } from '../data/events';
 
 export const EventPassPage: React.FC = () => {
   const { ticketId } = useParams<{ ticketId: string }>();
@@ -19,13 +22,29 @@ export const EventPassPage: React.FC = () => {
   const { user } = useAuth();
   
   const [reg, setReg] = useState<RegistrationPayload | null>(location.state?.reg || null);
+  const [loadedEvent, setLoadedEvent] = useState<Event | null>(location.state?.event || null);
   const [lookupError, setLookupError] = useState<string | null>(null);
   const [admissionOverride, setAdmissionOverride] = useState<'FREE' | 'PAID' | 'UNKNOWN' | null>(null);
-  const event: Event | null =
-    location.state?.event ||
-    (reg?.eventId ? events.find(e => e.id === reg.eventId) || null : null);
+  const event: Event | null = loadedEvent;
   const [loading, setLoading] = useState(Boolean(!location.state?.reg && ticketId));
   const [isPdfGenerating, setIsPdfGenerating] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+
+    const eventId = reg?.eventId;
+    if (!loadedEvent && eventId) {
+      eventCatalogService.loadEventById(eventId).then((evt) => {
+        if (active && evt) {
+          setLoadedEvent(evt);
+        }
+      });
+    }
+
+    return () => {
+      active = false;
+    };
+  }, [reg?.eventId, loadedEvent]);
 
   useEffect(() => {
     let active = true;
@@ -234,21 +253,30 @@ export const EventPassPage: React.FC = () => {
                 y += 8;
 
                 // Category badges
-                const cat = reg.eventTitle?.toUpperCase().includes('PYTHON') ? 'BOOTCAMP' :
-                            reg.eventTitle?.toUpperCase().includes('JAVA')   ? 'BOOTCAMP' :
-                            reg.eventTitle?.toUpperCase().includes('GIT')    ? 'BOOTCAMP' : 'TECH EVENT';
+                const cat = (event?.category || 'TECH EVENT').toUpperCase();
+                const durationBadge = event ? getEventDurationLabel(event).toUpperCase() : '';
                 pdf.setFontSize(7);
                 pdf.setFillColor(239, 246, 255);
                 pdf.setDrawColor(191, 219, 254);
                 pdf.setTextColor(29, 78, 216);
-                pdf.roundedRect(W / 2 - 30, y - 3.5, 24, 6, 1.5, 1.5, 'FD');
-                pdf.text(cat, W / 2 - 18, y + 0.5, { align: 'center' });
+                if (durationBadge) {
+                  const catWidth = Math.max(24, pdf.getTextWidth(cat) + 8);
+                  const durWidth = Math.max(28, pdf.getTextWidth(durationBadge) + 8);
+                  const totalW = catWidth + 6 + durWidth;
+                  const startX = W / 2 - totalW / 2;
+                  pdf.roundedRect(startX, y - 3.5, catWidth, 6, 1.5, 1.5, 'FD');
+                  pdf.text(cat, startX + catWidth / 2, y + 0.5, { align: 'center' });
 
-                pdf.setFillColor(240, 253, 244);
-                pdf.setDrawColor(187, 247, 208);
-                pdf.setTextColor(21, 128, 61);
-                pdf.roundedRect(W / 2 + 6, y - 3.5, 30, 6, 1.5, 1.5, 'FD');
-                pdf.text('5 DAYS BOOTCAMP', W / 2 + 21, y + 0.5, { align: 'center' });
+                  pdf.setFillColor(240, 253, 244);
+                  pdf.setDrawColor(187, 247, 208);
+                  pdf.setTextColor(21, 128, 61);
+                  pdf.roundedRect(startX + catWidth + 6, y - 3.5, durWidth, 6, 1.5, 1.5, 'FD');
+                  pdf.text(durationBadge, startX + catWidth + 6 + durWidth / 2, y + 0.5, { align: 'center' });
+                } else {
+                  const catWidth = Math.max(28, pdf.getTextWidth(cat) + 8);
+                  pdf.roundedRect(W / 2 - catWidth / 2, y - 3.5, catWidth, 6, 1.5, 1.5, 'FD');
+                  pdf.text(cat, W / 2, y + 0.5, { align: 'center' });
+                }
                 y += 12;
 
                 // Event Title
@@ -282,12 +310,12 @@ export const EventPassPage: React.FC = () => {
                 printLabel('DATE', col1, y);
                 printLabel('TIME', col2, y);
                 y += 4;
-                printValue(event ? formatDateRange(event.date, event.endDate || event.date) : 'See Event Page', col1, y);
-                printValue(event?.time ? `${event.time}${event.endTime ? ` - ${event.endTime}` : ''}` : '06:00 PM - 07:30 PM', col2, y);
+                printValue(event ? formatDateRange(event.date, event.endDate) : 'See Event Page', col1, y);
+                printValue(event ? formatTimeRange(event.time, event.endTime) : 'Time TBA', col2, y);
                 y += 8;
 
                 printLabel('MODE', col1, y); y += 4;
-                printValue('Online Live Workshop (Google Meet / Zoom)', col1, y); y += 8;
+                printValue(event ? getEventLocationLabel(event) : 'Online', col1, y); y += 8;
 
                 // Divider
                 pdf.setDrawColor(229, 231, 235);
@@ -405,9 +433,11 @@ export const EventPassPage: React.FC = () => {
               <span className="px-3 py-1 bg-blue-50 text-blue-700 text-xs font-bold uppercase tracking-wider rounded-full border border-blue-100">
                 {event?.category || 'Tech Event'}
               </span>
-              <span className="px-3 py-1 bg-green-50 text-green-700 text-xs font-bold uppercase tracking-wider rounded-full border border-green-100">
-                5 Days Bootcamp
-              </span>
+              {event && (
+                <span className="px-3 py-1 bg-green-50 text-green-700 text-xs font-bold uppercase tracking-wider rounded-full border border-green-100">
+                  {getEventDurationLabel(event)}
+                </span>
+              )}
             </div>
             
             <h2 className="text-4xl font-extrabold text-gray-900 mb-3 leading-tight">{reg.eventTitle}</h2>
@@ -423,16 +453,20 @@ export const EventPassPage: React.FC = () => {
             <div>
               <p className="text-xs font-bold text-gray-400 uppercase tracking-wider mb-1">Date</p>
               <p className="text-lg font-semibold text-gray-900">
-                {event ? formatDateRange(event.date, event.endDate || event.date) : 'See Event Page'}
+                {event ? formatDateRange(event.date, event.endDate) : 'See Event Page'}
               </p>
             </div>
             <div>
               <p className="text-xs font-bold text-gray-400 uppercase tracking-wider mb-1">Time</p>
-              <p className="text-lg font-semibold text-gray-900">{event?.time || '06:00 PM - 07:30 PM'}</p>
+              <p className="text-lg font-semibold text-gray-900">
+                {event ? formatTimeRange(event.time, event.endTime) : 'Time TBA'}
+              </p>
             </div>
             <div className="col-span-1 sm:col-span-2">
               <p className="text-xs font-bold text-gray-400 uppercase tracking-wider mb-1">Mode</p>
-              <p className="text-lg font-semibold text-gray-900">Online Live Workshop (Google Meet / Zoom)</p>
+              <p className="text-lg font-semibold text-gray-900">
+                {event ? getEventLocationLabel(event) : 'Online'}
+              </p>
             </div>
           </div>
 

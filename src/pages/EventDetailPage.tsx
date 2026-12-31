@@ -7,6 +7,8 @@ import {
 } from 'lucide-react';
 import {
   eventCatalogService,
+  getEventDurationLabel,
+  getEventLocationLabel,
   getEventMode,
   getEventType,
   isEventPriceValid,
@@ -16,7 +18,7 @@ import {
   Button, Badge, StatusBadge, Avatar, Divider, Skeleton, EmptyState
 } from '../components/ui';
 import { SpeakerCard } from '../components/organizer/OrganizerCard';
-import { formatShortDate, formatDateRange, cn } from '../utils';
+import { formatShortDate, formatDateRange, formatTimeRange, parseLocalDate, cn } from '../utils';
 import { SEO } from '../components/SEO';
 
 const InstagramIcon = () => (
@@ -225,8 +227,8 @@ const EventDetailPage: React.FC = () => {
     "@type": "Event",
     "name": event.title,
     "description": event.description || `Join us for ${event.title} in ${event.city}.`,
-    "startDate": event.date && Number.isFinite(Date.parse(event.date)) ? new Date(event.date).toISOString() : undefined,
-    "endDate": (event.endDate || event.date) && Number.isFinite(Date.parse(event.endDate || event.date)) ? new Date(event.endDate || event.date).toISOString() : undefined,
+    "startDate": parseLocalDate(event.date)?.toISOString() ?? undefined,
+    "endDate": parseLocalDate(event.endDate || event.date)?.toISOString() ?? undefined,
     "eventStatus": "https://schema.org/EventScheduled",
     "eventAttendanceMode": attendanceModeSchema,
     "location":
@@ -339,17 +341,11 @@ const EventDetailPage: React.FC = () => {
             <div className="pb-6">
               <div className="flex items-center gap-2 mb-3 flex-wrap">
                 <Badge label={event.category} variant="blue" />
-                {event.id === 'evt-001' ? (
-                  <span className="text-xs font-bold bg-[#FFF8E1] text-[#B78103] px-2.5 py-1 rounded-lg border border-[#FFE082]">
-                    3 Days Bootcamp
-                  </span>
-                ) : (
-                  <span className="text-xs font-bold bg-[#E8F5E9] text-[#2E7D32] px-2.5 py-1 rounded-lg border border-[#C8E6C9]">
-                    5 Days Bootcamp
-                  </span>
-                )}
+                <span className="text-xs font-bold bg-[#E8F5E9] text-[#2E7D32] px-2.5 py-1 rounded-lg border border-[#C8E6C9]">
+                  {getEventDurationLabel(event)}
+                </span>
                 <span className="text-xs font-bold bg-[#EBF3FF] text-[#4285F4] px-2.5 py-1 rounded-lg">
-                  Online Mode
+                  {eventMode === 'online' ? 'Online Mode' : eventMode === 'hybrid' ? 'Hybrid Mode' : 'Offline Mode'}
                 </span>
               </div>
               <h1 className="text-3xl sm:text-4xl font-extrabold text-[#1A1A2E] leading-tight mb-4">
@@ -360,7 +356,7 @@ const EventDetailPage: React.FC = () => {
               <div className="flex flex-wrap gap-4 text-sm text-[#5F6368]">
                 <span className="flex items-center gap-1.5 font-semibold text-[#2E7D32]">
                   <MapPin size={14} className="text-[#34A853]" />
-                  Online Live Workshop (Google Meet / Zoom)
+                  {getEventLocationLabel(event)}
                 </span>
                 <span className="flex items-center gap-1.5 font-medium text-[#1A1A2E]">
                   <Calendar size={14} className="text-[#4285F4]" />
@@ -368,7 +364,7 @@ const EventDetailPage: React.FC = () => {
                 </span>
                 <span className="flex items-center gap-1.5">
                   <Clock size={14} className="text-[#EA4335]" />
-                  Evening {event.time}{event.endTime ? ` – ${event.endTime}` : ''}
+                  {formatTimeRange(event.time, event.endTime)}
                 </span>
               </div>
 

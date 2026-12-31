@@ -5,11 +5,15 @@ import {
   User, Mail, Phone, GraduationCap, Building, BookOpen, KeyRound, AlertCircle
 } from 'lucide-react';
 import { paymentService, type CouponValidationResponse } from '../services';
-import { eventCatalogService, getEventDurationLabel } from '../services/eventCatalogService';
+import {
+  eventCatalogService,
+  getEventDurationLabel,
+  getEventLocationLabel,
+} from '../services/eventCatalogService';
 import { registrationService, type RegistrationPayload } from '../services/registration';
 import type { Event } from '../types';
 import { Button, Badge, Skeleton, EmptyState } from '../components/ui';
-import { formatDateRange } from '../utils';
+import { formatDateRange, formatTimeRange } from '../utils';
 import { useAuth } from '../context/AuthContext';
 
 const CLOSED_REGISTRATION_FORM_EVENT_IDS = ['GITHUB', 'JAVA', 'PYTHON', 'GENERATIVE AI'];
@@ -271,11 +275,11 @@ const EventRegisterPage: React.FC = () => {
               </span>
               <span className="flex items-center gap-1">
                 <Clock size={13} className="text-[#FBBC04]" />
-                Evening {event.time} – {event.endTime}
+                {formatTimeRange(event.time, event.endTime)}
               </span>
               <span className="flex items-center gap-1 font-medium text-[#34A853]">
                 <MapPin size={13} className="text-[#34A853]" />
-                Online Live (Google Meet / Zoom)
+                {getEventLocationLabel(event)}
               </span>
             </div>
           </div>
@@ -336,9 +340,10 @@ const EventRegisterPage: React.FC = () => {
                   <p className="font-semibold text-[#1A1A2E]">{branch || 'N/A'}</p>
                 </div>
               </div>
-              <div className="pt-2 border-t border-[#E8EAED] flex items-center justify-between text-xs text-[#5F6368]">
-                <span>⏰ {event.time} – {event.endTime}</span>
-                <span>{paidAmount !== null ? (paidAmount === 0 ? '🎟️ Free / 100% Off' : `💳 Paid ₹${paidAmount}`) : `📍 ${event.city}`}</span>
+              <div className="pt-2 border-t border-[#E8EAED] flex flex-wrap items-center justify-between gap-2 text-xs text-[#5F6368]">
+                <span>📅 {formatDateRange(event.date, event.endDate)}</span>
+                <span>⏰ {formatTimeRange(event.time, event.endTime)}</span>
+                <span>{paidAmount !== null ? (paidAmount === 0 ? '🎟️ Free / 100% Off' : `💳 Paid ₹${paidAmount}`) : `📍 ${getEventLocationLabel(event)}`}</span>
               </div>
             </div>
 

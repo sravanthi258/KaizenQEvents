@@ -7,10 +7,14 @@ import {
 import { Button, Skeleton } from '../components/ui';
 import { useAuth } from '../context/AuthContext';
 import { registrationService } from '../services/registration';
-import { events } from '../data/events';
-import { getEventType } from '../services/eventCatalogService';
+import {
+  eventCatalogService,
+  getEventDurationLabel,
+  getEventLocationLabel,
+  getEventType,
+} from '../services/eventCatalogService';
 import type { Event } from '../types';
-import { formatDateRange } from '../utils';
+import { formatDateRange, formatTimeRange } from '../utils';
 import { SEO } from '../components/SEO';
 
 interface UserRegistration {
@@ -42,18 +46,33 @@ const DashboardPage: React.FC = () => {
 
       setLoading(true);
       try {
-        const userRegs = await registrationService.getUserRegistrations(user.email);
+        const [userRegs, catalogResult] = await Promise.all([
+          registrationService.getUserRegistrations(user.email),
+          eventCatalogService.loadPublishedEvents(),
+        ]);
 
-        const mapped = userRegs.map((reg) => {
-          const found = events.find((e) => e.id === reg.eventId || e.title === reg.eventTitle);
-          return {
-            reg: {
-              ...reg,
-              ticketId: (reg as any).ticketId || '',
-            },
-            event: found,
-          };
-        });
+        const catalogById = new Map<string, Event>();
+        const catalogByTitle = new Map<string, Event>();
+        for (const evt of catalogResult.events) {
+          catalogById.set(evt.id, evt);
+          catalogByTitle.set(evt.title, evt);
+        }
+
+        const mapped = await Promise.all(
+          userRegs.map(async (reg) => {
+            let found = catalogById.get(reg.eventId) || catalogByTitle.get(reg.eventTitle);
+            if (!found && reg.eventId) {
+              found = await eventCatalogService.loadEventById(reg.eventId);
+            }
+            return {
+              reg: {
+                ...reg,
+                ticketId: (reg as any).ticketId || '',
+              },
+              event: found,
+            };
+          })
+        );
 
         setMatchedEvents(mapped);
       } catch (err) {
@@ -175,15 +194,11 @@ const DashboardPage: React.FC = () => {
                     <div className="flex items-center justify-between flex-wrap gap-2">
                       <div className="flex items-center gap-1.5">
                         <span className="text-[11px] font-bold uppercase tracking-wider text-[#4285F4] bg-[#EBF3FF] px-2.5 py-1 rounded-lg">
-                          {event?.category || 'Tech Bootcamp'}
+                          {event?.category || 'Event'}
                         </span>
-                        {event?.id === 'evt-001' ? (
-                          <span className="text-[10px] font-bold bg-[#FFF8E1] text-[#B78103] px-2 py-0.5 rounded-md border border-[#FFE082]">
-                            3 Days Bootcamp
-                          </span>
-                        ) : (
+                        {event && (
                           <span className="text-[10px] font-bold bg-[#E8F5E9] text-[#2E7D32] px-2 py-0.5 rounded-md border border-[#C8E6C9]">
-                            5 Days Bootcamp
+                            {getEventDurationLabel(event)}
                           </span>
                         )}
                       </div>
@@ -206,12 +221,16 @@ const DashboardPage: React.FC = () => {
                       <div className="flex items-center gap-2">
                         <Calendar size={14} className="text-[#4285F4]" />
                         <span className="font-semibold text-[#1A1A2E]">
-                          {event ? formatDateRange(event.date, event.endDate) : 'October 2026'} • Evening {event?.time || '06:00 PM'} - {event?.endTime || '07:30 PM'}
+                          {event ? formatDateRange(event.date, event.endDate) : 'Date TBA'}
+                          {' • '}
+                          {event ? formatTimeRange(event.time, event.endTime) : 'Time TBA'}
                         </span>
                       </div>
                       <div className="flex items-center gap-2">
                         <MapPin size={14} className="text-[#34A853]" />
-                        <span className="font-semibold text-[#2E7D32]">Online Live Workshop (Google Meet / Zoom)</span>
+                        <span className="font-semibold text-[#2E7D32]">
+                          {event ? getEventLocationLabel(event) : 'Venue TBA'}
+                        </span>
                       </div>
                       <div className="flex items-center gap-2">
                         <Award size={14} className="text-[#34A853]" />

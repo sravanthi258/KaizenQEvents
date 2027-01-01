@@ -86,7 +86,8 @@ export function formatDateRange(startDateStr?: string, endDateStr?: string): str
     return `${startDay} ${startMonth} ${startYear} – ${endDay} ${endMonth} ${endYear}`;
   }
   if (startMonth === endMonth) {
-    return `${startDay} – ${endDay} ${startMonth} ${startYear}`;
+    const fullMonth = start.toLocaleDateString('en-IN', { month: 'long' });
+    return `${startDay}–${endDay} ${fullMonth} ${startYear}`;
   }
   return `${startDay} ${startMonth} – ${endDay} ${endMonth} ${startYear}`;
 }

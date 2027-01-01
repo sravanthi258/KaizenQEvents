@@ -374,8 +374,8 @@ Discover how to fine-tune open-weights models (Llama 3, Mistral), implement adva
   {
     id: 'AGENTIC_AI',
     title: 'Generative AI + Agentic AI Engineering',
-    shortDescription: '7 Days intensive bootcamp on Python Foundations, Generative AI, LLMs, AI Agents, and Real-World Projects.',
-    description: `Generative AI and Agentic AI are revolutionizing the tech industry. This 7-day comprehensive online workshop will guide you through Python Foundations to building real-world AI Agents.
+    shortDescription: '6 Days intensive workshop on Python Foundations, Generative AI, LLMs, AI Agents, and Real-World Projects.',
+    description: `Generative AI and Agentic AI are revolutionizing the tech industry. This 6-day comprehensive online workshop will guide you through Python Foundations to building real-world AI Agents.
 
 Join us to learn how to create autonomous agents that can plan, execute tools, and coordinate with other agents using the latest Agentic AI frameworks.`,
     category: 'Workshop',
@@ -407,7 +407,6 @@ Join us to learn how to create autonomous agents that can plan, execute tools, a
       { time: '06:00 PM – 07:30 PM', title: 'Day 4 (07 Jan): Tool Calling and Execution', description: 'Equipping agents with tools (web search, calculators).', type: 'session' },
       { time: '06:00 PM – 07:30 PM', title: 'Day 5 (08 Jan): Memory and Planning', description: 'Adding memory and reasoning to AI Agents.', type: 'session' },
       { time: '06:00 PM – 07:30 PM', title: 'Day 6 (09 Jan): Multi-Agent Systems', description: 'Coordinating multiple agents for complex tasks.', type: 'session' },
-      { time: '06:00 PM – 07:30 PM', title: 'Day 7 (09 Jan): Real-World Projects', description: 'Capstone project and deployment.', type: 'session' },
     ],
     partners: [
       { id: 'prt-001', name: 'Kaizen Q', type: 'Skill Trainer', logoUrl: 'https://res.cloudinary.com/dwv8kc9vb/image/upload/v1788803368/Kaizen_Q_Logo_with_Background_qy0d1n.png' },
@@ -427,11 +426,11 @@ Join us to learn how to create autonomous agents that can plan, execute tools, a
       'Real-World Projects'
     ],
     whatsIncluded: [
-      '7-Day online interactive classes',
+      '6-Day online interactive classes',
       'Access to session recordings',
       'Verified Certificate of Completion',
     ],
-    tags: ['AI', 'Agentic AI', '7 Days Workshop', 'Online'],
+    tags: ['AI', 'Agentic AI', '6 Days Workshop', 'Online'],
     maxAttendees: 150,
     currentAttendees: 0,
     originalPrice: 1499,

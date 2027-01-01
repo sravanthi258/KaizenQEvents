@@ -1,5 +1,14 @@
 import { apiFetch } from './apiClient';
-import type { Event, EventMode, EventStatus, EventType, HackathonConfig } from '../types';
+import type {
+  AnnouncementPriority,
+  AnnouncementRecord,
+  AnnouncementScope,
+  Event,
+  EventMode,
+  EventStatus,
+  EventType,
+  HackathonConfig,
+} from '../types';
 
 export interface AdminEventInput {
   id: string;
@@ -142,6 +151,46 @@ export const adminApiService = {
   listAuditLogs: async (limit = 50): Promise<{ ok: true; logs: AdminAuditLog[] }> => {
     return apiFetch(`/api/admin/audit-logs?limit=${encodeURIComponent(String(limit))}`, {
       method: 'GET',
+    });
+  },
+
+  listAnnouncements: async (
+    eventId?: string,
+    limit = 50
+  ): Promise<{ ok: true; announcements: AnnouncementRecord[] }> => {
+    const qs = new URLSearchParams({ limit: String(limit) });
+    if (eventId?.trim()) qs.set('eventId', eventId.trim());
+    return apiFetch(`/api/admin/announcements?${qs.toString()}`, { method: 'GET' });
+  },
+
+  createAnnouncement: async (input: {
+    title: string;
+    body: string;
+    scope: AnnouncementScope;
+    eventId?: string | null;
+    priority?: AnnouncementPriority;
+    pinned?: boolean;
+    published: boolean;
+  }): Promise<{ ok: true; announcement: AnnouncementRecord }> => {
+    return apiFetch('/api/admin/announcements', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+  },
+
+  updateAnnouncement: async (patch: {
+    id: string;
+    title?: string;
+    body?: string;
+    scope?: AnnouncementScope;
+    eventId?: string | null;
+    priority?: AnnouncementPriority;
+    pinned?: boolean;
+    published?: boolean;
+  }): Promise<{ ok: true; announcement: AnnouncementRecord }> => {
+    return apiFetch('/api/admin/announcements', {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
     });
   },
 };

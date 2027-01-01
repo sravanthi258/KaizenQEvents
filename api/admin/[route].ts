@@ -1,3 +1,4 @@
+import announcementsHandler from '../_handlers/admin/announcements.js';
 import auditLogsHandler from '../_handlers/admin/audit-logs.js';
 import couponsHandler from '../_handlers/admin/coupons.js';
 import eventsHandler from '../_handlers/admin/events.js';
@@ -15,6 +16,7 @@ const dispatch = createRouteDispatcher([
   ['moderation', moderationHandler],
   ['audit-logs', auditLogsHandler],
   ['metrics', metricsHandler],
+  ['announcements', announcementsHandler],
 ]);
 
 export default dispatch;

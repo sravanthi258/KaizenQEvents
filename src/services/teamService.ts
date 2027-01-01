@@ -1,5 +1,10 @@
 import { apiFetch } from './apiClient';
-import type { HackathonSubmission, TeamRecord } from '../types';
+import type {
+  HackathonSubmission,
+  OpenTeamSummary,
+  TeamJoinRequest,
+  TeamRecord,
+} from '../types';
 
 export interface SelfTeamResponse {
   ok: true;
@@ -99,6 +104,45 @@ export const teamService = {
     return apiFetch<{ ok: true; submission: HackathonSubmission }>('/api/hackathons/submit', {
       method: 'POST',
       body: JSON.stringify(payload),
+    });
+  },
+
+  getOpenTeams: async (eventId: string): Promise<{ ok: true; openTeams: OpenTeamSummary[] }> => {
+    const query = new URLSearchParams({ eventId, discover: 'true' });
+    return apiFetch<{ ok: true; openTeams: OpenTeamSummary[] }>(
+      `/api/teams/requests?${query.toString()}`,
+      { method: 'GET' }
+    );
+  },
+
+  getTeamRequests: async (
+    eventId: string
+  ): Promise<{ ok: true; outgoing: TeamJoinRequest[]; incoming: TeamJoinRequest[] }> => {
+    const query = new URLSearchParams({ eventId });
+    return apiFetch<{ ok: true; outgoing: TeamJoinRequest[]; incoming: TeamJoinRequest[] }>(
+      `/api/teams/requests?${query.toString()}`,
+      { method: 'GET' }
+    );
+  },
+
+  requestToJoinTeam: async (params: {
+    teamId: string;
+    message?: string;
+    memberName?: string;
+  }): Promise<{ ok: true; request: TeamJoinRequest }> => {
+    return apiFetch<{ ok: true; request: TeamJoinRequest }>('/api/teams/requests', {
+      method: 'POST',
+      body: JSON.stringify({ action: 'request', ...params }),
+    });
+  },
+
+  reviewJoinRequest: async (params: {
+    requestId: string;
+    action: 'approve' | 'reject' | 'cancel';
+  }): Promise<{ ok: true; requestId: string; status: string }> => {
+    return apiFetch<{ ok: true; requestId: string; status: string }>('/api/teams/requests', {
+      method: 'POST',
+      body: JSON.stringify(params),
     });
   },
 };

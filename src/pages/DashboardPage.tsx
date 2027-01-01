@@ -2,18 +2,20 @@ import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Calendar, MapPin, Ticket, Award, CheckCircle2,
-  ExternalLink, Building, ArrowRight, Printer
+  ExternalLink, Building, ArrowRight, Printer, AlertCircle, RefreshCw
 } from 'lucide-react';
 import { Button, Skeleton } from '../components/ui';
+import { AnnouncementsFeed } from '../components/announcements/AnnouncementsFeed';
 import { useAuth } from '../context/AuthContext';
 import { registrationService } from '../services/registration';
+import { announcementService } from '../services/announcementService';
 import {
   eventCatalogService,
   getEventDurationLabel,
   getEventLocationLabel,
   getEventType,
 } from '../services/eventCatalogService';
-import type { Event } from '../types';
+import type { AnnouncementRecord, Event } from '../types';
 import { formatDateRange, formatTimeRange } from '../utils';
 import { SEO } from '../components/SEO';
 
@@ -34,7 +36,21 @@ const DashboardPage: React.FC = () => {
   const navigate = useNavigate();
   const { user } = useAuth();
   const [matchedEvents, setMatchedEvents] = useState<{ reg: UserRegistration; event?: Event }[]>([]);
+  const [catalogEvents, setCatalogEvents] = useState<Event[]>([]);
+  const [dashboardError, setDashboardError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [announcements, setAnnouncements] = useState<AnnouncementRecord[]>([]);
+  const [announcementsLoading, setAnnouncementsLoading] = useState(true);
+  const [announcementsError, setAnnouncementsError] = useState<string | null>(null);
+  const [reloadKey, setReloadKey] = useState(0);
+
+  const loadAnnouncements = React.useCallback(async (eventIds: string[]) => {
+    setAnnouncementsLoading(true);
+    const res = await announcementService.getPublishedAnnouncements({ eventIds });
+    setAnnouncements(res.announcements);
+    setAnnouncementsError(res.error);
+    setAnnouncementsLoading(false);
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -43,12 +59,19 @@ const DashboardPage: React.FC = () => {
       if (!user?.uid && !user?.email) {
         if (active) {
           setMatchedEvents([]);
+          setCatalogEvents([]);
+          setDashboardError(null);
           setLoading(false);
+          setAnnouncements([]);
+          setAnnouncementsLoading(false);
         }
         return;
       }
 
-      if (active) setLoading(true);
+      if (active) {
+        setLoading(true);
+        setDashboardError(null);
+      }
       try {
         const [userRegs, catalogResult] = await Promise.all([
           registrationService.getUserRegistrations(user.email || ''),
@@ -78,10 +101,22 @@ const DashboardPage: React.FC = () => {
           })
         );
 
-        if (active) setMatchedEvents(mapped);
+        if (active) {
+          setCatalogEvents(catalogResult.events);
+          setMatchedEvents(mapped);
+          if (catalogResult.error) {
+            setDashboardError('Live event catalog could not be fully refreshed. Showing available cached events.');
+          }
+          const registeredIds = mapped.map((m) => m.reg.eventId).filter(Boolean);
+          void loadAnnouncements(registeredIds);
+        }
       } catch (err) {
         console.warn('Dashboard data load error:', err);
-        if (active) setMatchedEvents([]);
+        if (active) {
+          setMatchedEvents([]);
+          setDashboardError('Unable to load your registrations and events right now. Please try again.');
+          setAnnouncementsLoading(false);
+        }
       } finally {
         if (active) setLoading(false);
       }
@@ -92,7 +127,11 @@ const DashboardPage: React.FC = () => {
     return () => {
       active = false;
     };
-  }, [user?.uid, user?.email]);
+  }, [user?.uid, user?.email, reloadKey, loadAnnouncements]);
+
+  const openEventsCount = catalogEvents.filter((e) => e.status === 'Open').length;
+  const freeEventsCount = catalogEvents.filter((e) => !e.isPaid).length;
+  const totalEventsCount = catalogEvents.length;
 
   const getInitials = (name?: string) => {
     if (!name) return 'U';
@@ -149,26 +188,59 @@ const DashboardPage: React.FC = () => {
             </div>
           </div>
 
-          {/* Quick Metrics */}
+          {/* Quick Metrics (Live from catalog & registrations) */}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 mt-8 pt-6 border-t border-[#E8EAED]">
-            <div className="bg-[#F8F9FA] rounded-2xl p-4 text-center">
-              <p className="text-2xl font-black text-[#4285F4]">{matchedEvents.length}</p>
-              <p className="text-xs font-semibold text-[#5F6368] mt-1">Registered Events</p>
-            </div>
-            <div className="bg-[#F8F9FA] rounded-2xl p-4 text-center">
-              <p className="text-2xl font-black text-[#34A853]">4</p>
-              <p className="text-xs font-semibold text-[#5F6368] mt-1">Available Bootcamps</p>
-            </div>
-            <div className="bg-[#F8F9FA] rounded-2xl p-4 text-center">
-              <p className="text-2xl font-black text-[#FBBC04]">100%</p>
-              <p className="text-xs font-semibold text-[#5F6368] mt-1">Free Admission</p>
-            </div>
-            <div className="bg-[#F8F9FA] rounded-2xl p-4 text-center">
-              <p className="text-2xl font-black text-[#EA4335]">{matchedEvents.length * 2}+ hrs</p>
-              <p className="text-xs font-semibold text-[#5F6368] mt-1">Hands-on Learning</p>
-            </div>
+            {loading ? (
+              Array.from({ length: 4 }).map((_, i) => (
+                <Skeleton key={i} className="h-20 w-full rounded-2xl" />
+              ))
+            ) : (
+              <>
+                <div className="bg-[#F8F9FA] rounded-2xl p-4 text-center">
+                  <p className="text-2xl font-black text-[#4285F4]">{matchedEvents.length}</p>
+                  <p className="text-xs font-semibold text-[#5F6368] mt-1">Registered Events</p>
+                </div>
+                <div className="bg-[#F8F9FA] rounded-2xl p-4 text-center">
+                  <p className="text-2xl font-black text-[#34A853]">{openEventsCount}</p>
+                  <p className="text-xs font-semibold text-[#5F6368] mt-1">Open for Registration</p>
+                </div>
+                <div className="bg-[#F8F9FA] rounded-2xl p-4 text-center">
+                  <p className="text-2xl font-black text-[#FBBC04]">{freeEventsCount}</p>
+                  <p className="text-xs font-semibold text-[#5F6368] mt-1">Free Events</p>
+                </div>
+                <div className="bg-[#F8F9FA] rounded-2xl p-4 text-center">
+                  <p className="text-2xl font-black text-[#EA4335]">{totalEventsCount}</p>
+                  <p className="text-xs font-semibold text-[#5F6368] mt-1">Available Events</p>
+                </div>
+              </>
+            )}
           </div>
+          {dashboardError && (
+            <div className="mt-4 p-3 rounded-xl text-xs bg-[#FFF8E1] text-[#8A5A00] border border-[#FFE082] flex items-center justify-between gap-3 flex-wrap">
+              <span className="flex items-center gap-2">
+                <AlertCircle size={15} className="shrink-0" />
+                {dashboardError}
+              </span>
+              <button
+                type="button"
+                onClick={() => setReloadKey((k) => k + 1)}
+                className="inline-flex items-center gap-1 font-semibold text-[#1A1A2E] hover:underline"
+              >
+                <RefreshCw size={12} /> Retry
+              </button>
+            </div>
+          )}
         </div>
+
+        {/* Announcements */}
+        <AnnouncementsFeed
+          announcements={announcements}
+          loading={announcementsLoading}
+          error={announcementsError}
+          subtitle="General updates and notices for your registered events."
+          emptyMessage="No published announcements right now."
+          onRetry={() => void loadAnnouncements(matchedEvents.map((m) => m.reg.eventId).filter(Boolean))}
+        />
 
         {/* Section: My Registered Events & Passes */}
         <div className="space-y-6">

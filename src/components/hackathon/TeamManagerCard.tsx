@@ -1,15 +1,18 @@
 import React, { useState } from 'react';
 import {
   Users, Crown, Copy, Check, RefreshCw, Lock, LogOut,
-  Trash2, UserMinus, AlertCircle, UserPlus,
+  Trash2, UserMinus, AlertCircle, UserPlus, CheckCircle2, XCircle, Send,
 } from 'lucide-react';
-import type { Event, TeamRecord } from '../../types';
+import type { Event, OpenTeamSummary, TeamJoinRequest, TeamRecord } from '../../types';
 import { Button } from '../ui';
 import { teamService } from '../../services/teamService';
 
 interface TeamManagerCardProps {
   event: Event;
   team: TeamRecord | null;
+  openTeams?: OpenTeamSummary[];
+  outgoingRequests?: TeamJoinRequest[];
+  incomingRequests?: TeamJoinRequest[];
   currentUid: string;
   defaultDisplayName: string;
   onRefresh: () => Promise<void>;
@@ -24,14 +27,18 @@ const STATUS_BADGE: Record<string, string> = {
 export const TeamManagerCard: React.FC<TeamManagerCardProps> = ({
   event,
   team,
+  openTeams = [],
+  outgoingRequests = [],
+  incomingRequests = [],
   currentUid,
   defaultDisplayName,
   onRefresh,
 }) => {
-  const [mode, setMode] = useState<'create' | 'join'>('create');
+  const [mode, setMode] = useState<'create' | 'join' | 'request'>('create');
   const [teamName, setTeamName] = useState('');
   const [track, setTrack] = useState(event.hackathonConfig?.themes?.[0] || '');
   const [inviteCodeInput, setInviteCodeInput] = useState('');
+  const [requestNote, setRequestNote] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -114,7 +121,7 @@ export const TeamManagerCard: React.FC<TeamManagerCardProps> = ({
               Team size: <strong>{minSize}–{maxSize}</strong> member{maxSize === 1 ? '' : 's'}. Create a new team or join using a leader&apos;s invite code.
             </p>
           </div>
-          <div className="inline-flex rounded-xl border border-[#E8EAED] p-1 bg-[#F8F9FA]">
+          <div className="inline-flex rounded-xl border border-[#E8EAED] p-1 bg-[#F8F9FA] flex-wrap">
             <button
               type="button"
               onClick={() => { setMode('create'); setError(''); }}
@@ -132,6 +139,15 @@ export const TeamManagerCard: React.FC<TeamManagerCardProps> = ({
               }`}
             >
               Join by Code
+            </button>
+            <button
+              type="button"
+              onClick={() => { setMode('request'); setError(''); }}
+              className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors ${
+                mode === 'request' ? 'bg-white text-[#1A1A2E] shadow-sm' : 'text-[#5F6368]'
+              }`}
+            >
+              Request to Join
             </button>
           </div>
         </div>
@@ -187,7 +203,7 @@ export const TeamManagerCard: React.FC<TeamManagerCardProps> = ({
               <Users size={15} className="mr-1.5" /> Create Team
             </Button>
           </form>
-        ) : (
+        ) : mode === 'join' ? (
           <form onSubmit={handleJoin} className="space-y-4">
             <div>
               <label className="block text-xs font-bold uppercase tracking-wider text-[#5F6368] mb-1.5">
@@ -207,6 +223,122 @@ export const TeamManagerCard: React.FC<TeamManagerCardProps> = ({
               <UserPlus size={15} className="mr-1.5" /> Join Team
             </Button>
           </form>
+        ) : (
+          <div className="space-y-4">
+            <div>
+              <label className="block text-xs font-bold uppercase tracking-wider text-[#5F6368] mb-1.5">
+                Optional Note to Team Leader
+              </label>
+              <input
+                type="text"
+                maxLength={280}
+                value={requestNote}
+                onChange={(e) => setRequestNote(e.target.value)}
+                placeholder="Share your skills (e.g., React, Python, UI/UX)..."
+                className="w-full px-4 py-2.5 bg-white border border-[#E8EAED] rounded-xl text-sm text-[#1A1A2E] focus:outline-none focus:border-[#4285F4]"
+              />
+            </div>
+
+            {openTeams.length === 0 ? (
+              <div className="p-5 rounded-xl bg-[#F8F9FA] border border-[#E8EAED] text-center text-xs text-[#5F6368]">
+                No forming teams are available right now. Create your own team or join with an invite code!
+              </div>
+            ) : (
+              <div className="space-y-2.5">
+                {openTeams.map((openTeam) => {
+                  const pendingReq = outgoingRequests.find(
+                    (r) => r.teamId === openTeam.teamId && r.status === 'pending'
+                  );
+                  return (
+                    <div
+                      key={openTeam.teamId}
+                      className="p-4 rounded-xl border border-[#E8EAED] bg-[#FAFAFA] flex items-center justify-between gap-3 flex-wrap"
+                    >
+                      <div className="min-w-0">
+                        <p className="text-sm font-bold text-[#1A1A2E] truncate">{openTeam.teamName}</p>
+                        <p className="text-xs text-[#5F6368]">
+                          Leader: {openTeam.leaderName} • {openTeam.memberCount}/{openTeam.maxSize} members
+                          {openTeam.track ? ` • ${openTeam.track}` : ''}
+                        </p>
+                      </div>
+                      {pendingReq ? (
+                        <div className="flex items-center gap-2">
+                          <span className="text-[11px] font-bold bg-[#FFF8E1] text-[#B78103] border border-[#FFE082] px-2.5 py-1 rounded-full">
+                            Pending Approval
+                          </span>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            disabled={busy}
+                            onClick={() => runAction(
+                              () => teamService.reviewJoinRequest({ requestId: pendingReq.requestId, action: 'cancel' }).then(() => {}),
+                              'Join request cancelled.'
+                            )}
+                          >
+                            Cancel
+                          </Button>
+                        </div>
+                      ) : (
+                        <Button
+                          type="button"
+                          variant={openTeam.isFull ? 'secondary' : 'primary'}
+                          size="sm"
+                          disabled={busy || openTeam.isFull}
+                          onClick={() => runAction(
+                            async () => {
+                              await teamService.requestToJoinTeam({
+                                teamId: openTeam.teamId,
+                                message: requestNote.trim() || undefined,
+                                memberName: defaultDisplayName || undefined,
+                              });
+                              setRequestNote('');
+                            },
+                            `Join request sent to ${openTeam.teamName}!`
+                          )}
+                        >
+                          <Send size={12} className="mr-1" />
+                          {openTeam.isFull ? 'Team Full' : 'Request to Join'}
+                        </Button>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
+            {outgoingRequests.length > 0 && (
+              <div className="pt-3 border-t border-[#E8EAED] space-y-2">
+                <h3 className="text-xs font-bold uppercase tracking-wider text-[#5F6368]">My Join Requests</h3>
+                {outgoingRequests.map((req) => (
+                  <div
+                    key={req.requestId}
+                    className="flex items-center justify-between gap-2 text-xs p-2.5 rounded-lg bg-[#F8F9FA] border border-[#E8EAED]"
+                  >
+                    <span className="font-semibold text-[#1A1A2E]">{req.teamName}</span>
+                    <div className="flex items-center gap-2">
+                      <span className="uppercase font-bold text-[10px] px-2 py-0.5 rounded-full bg-white border border-[#E8EAED] text-[#5F6368]">
+                        {req.status}
+                      </span>
+                      {req.status === 'pending' && (
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => runAction(
+                            () => teamService.reviewJoinRequest({ requestId: req.requestId, action: 'cancel' }).then(() => {}),
+                            'Join request cancelled.'
+                          )}
+                          className="text-[#EA4335] font-semibold hover:underline"
+                        >
+                          Cancel
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
         )}
       </div>
     );
@@ -323,6 +455,64 @@ export const TeamManagerCard: React.FC<TeamManagerCardProps> = ({
             >
               <RefreshCw size={13} className="mr-1" /> Regenerate
             </Button>
+          </div>
+        </div>
+      )}
+
+      {/* Leader-only Pending Join Requests */}
+      {isLeader && team.status === 'forming' && incomingRequests.length > 0 && (
+        <div className="bg-[#FFF8E1]/50 border border-[#FFE082] rounded-xl p-4 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="text-xs font-bold uppercase tracking-wider text-[#B78103]">
+              Pending Join Requests ({incomingRequests.length})
+            </h3>
+            {team.members.length >= team.maxSize && (
+              <span className="text-[11px] font-semibold text-[#C62828]">
+                Team is full ({team.members.length}/{team.maxSize})
+              </span>
+            )}
+          </div>
+          <div className="space-y-2">
+            {incomingRequests.map((req) => (
+              <div
+                key={req.requestId}
+                className="bg-white rounded-xl border border-[#E8EAED] p-3 flex items-center justify-between gap-3 flex-wrap"
+              >
+                <div className="min-w-0">
+                  <p className="text-sm font-semibold text-[#1A1A2E] truncate">{req.requesterName}</p>
+                  <p className="text-xs text-[#5F6368] truncate">{req.requesterEmail}</p>
+                  {req.message && (
+                    <p className="text-xs text-[#5F6368] italic mt-1">&ldquo;{req.message}&rdquo;</p>
+                  )}
+                </div>
+                <div className="flex gap-2">
+                  <Button
+                    type="button"
+                    variant="primary"
+                    size="sm"
+                    disabled={busy || team.members.length >= team.maxSize}
+                    onClick={() => runAction(
+                      () => teamService.reviewJoinRequest({ requestId: req.requestId, action: 'approve' }).then(() => {}),
+                      `${req.requesterName} approved and added to the team!`
+                    )}
+                  >
+                    <CheckCircle2 size={13} className="mr-1" /> Approve
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    disabled={busy}
+                    onClick={() => runAction(
+                      () => teamService.reviewJoinRequest({ requestId: req.requestId, action: 'reject' }).then(() => {}),
+                      `Rejected request from ${req.requesterName}.`
+                    )}
+                  >
+                    <XCircle size={13} className="mr-1 text-[#EA4335]" /> Reject
+                  </Button>
+                </div>
+              </div>
+            ))}
           </div>
         </div>
       )}

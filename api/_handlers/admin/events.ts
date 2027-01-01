@@ -149,6 +149,21 @@ const createEventHandler = requireAdmin(async (req, res, user) => {
     return;
   }
 
+  const startDate = cleanText(body.date, 40);
+  const endDate = cleanText(body.endDate, 40);
+  if (startDate && !Number.isFinite(Date.parse(startDate))) {
+    sendError(res, 400, 'INVALID_DATE', 'Start date must be a valid date string.');
+    return;
+  }
+  if (endDate && !Number.isFinite(Date.parse(endDate))) {
+    sendError(res, 400, 'INVALID_END_DATE', 'End date must be a valid date string.');
+    return;
+  }
+  if (startDate && endDate && Date.parse(endDate) < Date.parse(startDate)) {
+    sendError(res, 400, 'INVALID_DATE_RANGE', 'End date cannot be earlier than start date.');
+    return;
+  }
+
   const maxAttendees =
     body.maxAttendees !== undefined && body.maxAttendees !== null && body.maxAttendees !== ''
       ? Math.floor(Number(body.maxAttendees))
@@ -205,8 +220,8 @@ const createEventHandler = requireAdmin(async (req, res, user) => {
         mode: modeRaw,
         status: statusRaw,
         published: body.published,
-        date: cleanText(body.date, 40),
-        endDate: cleanText(body.endDate, 40),
+        date: startDate,
+        endDate,
         time: cleanText(body.time, 40),
         endTime: cleanText(body.endTime, 40),
         city: cleanText(body.city, 80) || 'Online Mode',
@@ -307,6 +322,49 @@ const updateEventHandler = requireAdmin(async (req, res, user) => {
   if (body.description !== undefined) {
     patch.description = cleanMultilineText(body.description, 5000);
     changedKeys.push('description');
+  }
+  if (body.category !== undefined) {
+    const cat = cleanText(body.category, 60);
+    if (!cat) {
+      sendError(res, 400, 'INVALID_CATEGORY', 'Event category cannot be empty.');
+      return;
+    }
+    patch.category = cat;
+    changedKeys.push('category');
+  }
+  if (body.date !== undefined) {
+    const d = cleanText(body.date, 40);
+    if (d && !Number.isFinite(Date.parse(d))) {
+      sendError(res, 400, 'INVALID_DATE', 'Start date must be a valid date string.');
+      return;
+    }
+    patch.date = d;
+    changedKeys.push('date');
+  }
+  if (body.endDate !== undefined) {
+    const ed = cleanText(body.endDate, 40);
+    if (ed && !Number.isFinite(Date.parse(ed))) {
+      sendError(res, 400, 'INVALID_END_DATE', 'End date must be a valid date string.');
+      return;
+    }
+    patch.endDate = ed;
+    changedKeys.push('endDate');
+  }
+  if (body.time !== undefined) {
+    patch.time = cleanText(body.time, 40);
+    changedKeys.push('time');
+  }
+  if (body.endTime !== undefined) {
+    patch.endTime = cleanText(body.endTime, 40);
+    changedKeys.push('endTime');
+  }
+  if (body.city !== undefined) {
+    patch.city = cleanText(body.city, 80) || 'Online Mode';
+    changedKeys.push('city');
+  }
+  if (body.state !== undefined) {
+    patch.state = cleanText(body.state, 80);
+    changedKeys.push('state');
   }
   if (body.status !== undefined) {
     if (!ALLOWED_STATUSES.includes(body.status as EventStatusValue)) {
@@ -423,6 +481,24 @@ const updateEventHandler = requireAdmin(async (req, res, user) => {
           status: 400,
           code: 'INVALID_EVENT_PRICE',
           message: 'Paid events require a numeric price strictly greater than 0.',
+        };
+      }
+
+      const nextDate = typeof patch.date === 'string' ? patch.date : String(current.date || '');
+      const nextEndDate =
+        typeof patch.endDate === 'string' ? patch.endDate : String(current.endDate || '');
+      if (
+        nextDate &&
+        nextEndDate &&
+        Number.isFinite(Date.parse(nextDate)) &&
+        Number.isFinite(Date.parse(nextEndDate)) &&
+        Date.parse(nextEndDate) < Date.parse(nextDate)
+      ) {
+        return {
+          kind: 'error',
+          status: 400,
+          code: 'INVALID_DATE_RANGE',
+          message: 'End date cannot be earlier than start date.',
         };
       }
 

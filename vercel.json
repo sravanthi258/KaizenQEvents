@@ -64,6 +64,10 @@
       "destination": "/api/ops/my-registrations"
     },
     {
+      "source": "/api/announcements",
+      "destination": "/api/ops/announcements"
+    },
+    {
       "source": "/api/cron/cleanup-pending-orders",
       "destination": "/api/ops/cleanup-pending-orders"
     },

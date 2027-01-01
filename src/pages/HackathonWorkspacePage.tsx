@@ -2,10 +2,19 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { ChevronLeft, Trophy, AlertCircle } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { announcementService } from '../services/announcementService';
 import { eventCatalogService, getEventType } from '../services/eventCatalogService';
 import { teamService } from '../services/teamService';
-import type { Event, HackathonSubmission, TeamRecord } from '../types';
+import type {
+  AnnouncementRecord,
+  Event,
+  HackathonSubmission,
+  OpenTeamSummary,
+  TeamJoinRequest,
+  TeamRecord,
+} from '../types';
 import { Button, EmptyState, Skeleton } from '../components/ui';
+import { AnnouncementsFeed } from '../components/announcements/AnnouncementsFeed';
 import { TeamManagerCard } from '../components/hackathon/TeamManagerCard';
 import { ProjectSubmissionForm } from '../components/hackathon/ProjectSubmissionForm';
 import { SEO } from '../components/SEO';
@@ -18,8 +27,22 @@ const HackathonWorkspacePage: React.FC = () => {
   const [event, setEvent] = useState<Event | null>(null);
   const [team, setTeam] = useState<TeamRecord | null>(null);
   const [submission, setSubmission] = useState<HackathonSubmission | null>(null);
+  const [openTeams, setOpenTeams] = useState<OpenTeamSummary[]>([]);
+  const [outgoingRequests, setOutgoingRequests] = useState<TeamJoinRequest[]>([]);
+  const [incomingRequests, setIncomingRequests] = useState<TeamJoinRequest[]>([]);
+  const [announcements, setAnnouncements] = useState<AnnouncementRecord[]>([]);
+  const [announcementsLoading, setAnnouncementsLoading] = useState(true);
+  const [announcementsError, setAnnouncementsError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [apiError, setApiError] = useState('');
+
+  const loadAnnouncements = useCallback(async (id: string) => {
+    setAnnouncementsLoading(true);
+    const res = await announcementService.getPublishedAnnouncements({ eventId: id });
+    setAnnouncements(res.announcements);
+    setAnnouncementsError(res.error);
+    setAnnouncementsLoading(false);
+  }, []);
 
   const loadWorkspace = useCallback(async () => {
     if (!eventId) {
@@ -31,10 +54,25 @@ const HackathonWorkspacePage: React.FC = () => {
       const evt = await eventCatalogService.loadEventById(eventId);
       setEvent(evt || null);
       if (evt && getEventType(evt) === 'hackathon') {
+        void loadAnnouncements(evt.id);
         try {
-          const data = await teamService.getMyTeam(evt.id);
+          const [data, reqs, open] = await Promise.all([
+            teamService.getMyTeam(evt.id),
+            teamService.getTeamRequests(evt.id).catch(() => ({
+              ok: true as const,
+              outgoing: [] as TeamJoinRequest[],
+              incoming: [] as TeamJoinRequest[],
+            })),
+            teamService.getOpenTeams(evt.id).catch(() => ({
+              ok: true as const,
+              openTeams: [] as OpenTeamSummary[],
+            })),
+          ]);
           setTeam(data.team);
           setSubmission(data.submission);
+          setOutgoingRequests(reqs.outgoing);
+          setIncomingRequests(reqs.incoming);
+          setOpenTeams(open.openTeams);
         } catch (err) {
           setApiError(
             err instanceof Error
@@ -46,7 +84,7 @@ const HackathonWorkspacePage: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  }, [eventId]);
+  }, [eventId, loadAnnouncements]);
 
   useEffect(() => {
     let active = true;
@@ -60,11 +98,31 @@ const HackathonWorkspacePage: React.FC = () => {
         if (!active) return;
         setEvent(evt || null);
         if (evt && getEventType(evt) === 'hackathon') {
+          void announcementService.getPublishedAnnouncements({ eventId: evt.id }).then((res) => {
+            if (!active) return;
+            setAnnouncements(res.announcements);
+            setAnnouncementsError(res.error);
+            setAnnouncementsLoading(false);
+          });
           try {
-            const data = await teamService.getMyTeam(evt.id);
+            const [data, reqs, open] = await Promise.all([
+              teamService.getMyTeam(evt.id),
+              teamService.getTeamRequests(evt.id).catch(() => ({
+                ok: true as const,
+                outgoing: [] as TeamJoinRequest[],
+                incoming: [] as TeamJoinRequest[],
+              })),
+              teamService.getOpenTeams(evt.id).catch(() => ({
+                ok: true as const,
+                openTeams: [] as OpenTeamSummary[],
+              })),
+            ]);
             if (!active) return;
             setTeam(data.team);
             setSubmission(data.submission);
+            setOutgoingRequests(reqs.outgoing);
+            setIncomingRequests(reqs.incoming);
+            setOpenTeams(open.openTeams);
           } catch (err) {
             if (!active) return;
             setApiError(
@@ -73,6 +131,8 @@ const HackathonWorkspacePage: React.FC = () => {
                 : 'Team service is currently unavailable. Please try again later.'
             );
           }
+        } else if (active) {
+          setAnnouncementsLoading(false);
         }
       } finally {
         if (active) setLoading(false);
@@ -150,6 +210,16 @@ const HackathonWorkspacePage: React.FC = () => {
           </div>
         </div>
 
+        <AnnouncementsFeed
+          announcements={announcements}
+          loading={announcementsLoading}
+          error={announcementsError}
+          title="Hackathon Announcements"
+          subtitle={`Important notices for ${event.title} and general platform updates.`}
+          emptyMessage="No hackathon announcements posted yet."
+          onRetry={() => void loadAnnouncements(event.id)}
+        />
+
         {apiError && (
           <div className="p-4 rounded-xl text-xs bg-[#FFEBEE] text-[#C62828] border border-[#FFCDD2] flex items-start gap-2">
             <AlertCircle size={16} className="shrink-0 mt-0.5" />
@@ -161,6 +231,9 @@ const HackathonWorkspacePage: React.FC = () => {
           <TeamManagerCard
             event={event}
             team={team}
+            openTeams={openTeams}
+            outgoingRequests={outgoingRequests}
+            incomingRequests={incomingRequests}
             currentUid={user.uid}
             defaultDisplayName={user.displayName || user.email || ''}
             onRefresh={loadWorkspace}

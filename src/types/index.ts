@@ -221,3 +221,47 @@ export interface HackathonSubmission {
   updatedAt: string;
 }
 
+export type AnnouncementScope = 'general' | 'event';
+export type AnnouncementPriority = 'normal' | 'important';
+
+export interface AnnouncementRecord {
+  id: string;
+  title: string;
+  body: string;
+  scope: AnnouncementScope;
+  eventId: string | null;
+  priority: AnnouncementPriority;
+  pinned: boolean;
+  published?: boolean;
+  createdAt?: string;
+  updatedAt: string;
+}
+
+export interface OpenTeamSummary {
+  teamId: string;
+  eventId: string;
+  teamName: string;
+  track?: string;
+  leaderName: string;
+  memberCount: number;
+  minSize: number;
+  maxSize: number;
+  isFull: boolean;
+}
+
+export type TeamJoinRequestStatus = 'pending' | 'approved' | 'rejected' | 'cancelled';
+
+export interface TeamJoinRequest {
+  requestId: string;
+  teamId: string;
+  teamName: string;
+  eventId: string;
+  requesterUid: string;
+  requesterName: string;
+  requesterEmail: string;
+  message?: string;
+  status: TeamJoinRequestStatus;
+  createdAt: string;
+  reviewedAt?: string;
+}
+

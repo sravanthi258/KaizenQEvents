@@ -154,6 +154,19 @@ service cloud.firestore {
       allow create, update, delete: if false;
     }
 
+    // --- 7b. Team Join Requests (`teamJoinRequests/{teamId}_{requesterUid}`) ---
+    // Strictly server-only writes via `/api/teams/requests` transactions.
+    // Readable only by requester, owning team leader, or organizers/admins.
+    match /teamJoinRequests/{requestId} {
+      allow read: if isOrganizerOrAdmin() || (
+        isSignedIn() && (
+          resource.data.requesterUid == request.auth.uid ||
+          resource.data.leaderUid == request.auth.uid
+        )
+      );
+      allow create, update, delete: if false;
+    }
+
     // --- 8. Hackathon Project Submissions (`submissions/{eventId}_{teamId}`) ---
     // Strictly server-only writes via `/api/hackathons/submit`; readable by team members or organizers/admins.
     match /submissions/{submissionId} {
@@ -189,6 +202,16 @@ service cloud.firestore {
     match /audit_logs/{logId} {
       allow read, create: if isAdmin();
       allow update, delete: if false;
+    }
+
+    // --- 12b. Announcements (`announcements/{announcementId}`) ---
+    // Public/students may read ONLY published announcements; drafts visible only to organizers/admins.
+    // Only authorized admins can create, update, publish, or delete announcements.
+    match /announcements/{announcementId} {
+      allow read: if resource.data.published == true || isOrganizerOrAdmin();
+      allow create, update: if isAdmin()
+        && request.resource.data.published is bool;
+      allow delete: if isAdmin();
     }
 
     // --- 13. Default Deny ---

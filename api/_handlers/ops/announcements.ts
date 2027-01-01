@@ -1,17 +1,16 @@
 // GET /api/announcements[?eventId=<id>&eventIds=a,b] (rewritten to /api/ops/announcements)
 // Public/student read-only feed returning STRICTLY published announcements.
+// Reads live from Firestore with `Cache-Control: no-store` so newly published, edited,
+// or unpublished announcements appear immediately across all Vercel serverless instances
+// and CDN edges (no stale cross-instance cache invalidation lag).
 // Never exposes draft announcements or internal admin author UIDs/emails.
 
 import type { VercelRequest, VercelResponse } from '@vercel/node';
-import { publicCache, sendNotModifiedIfMatch } from '../../_lib/cache.js';
 import { getAdminDb } from '../../_lib/firebaseAdmin.js';
 import { applySecurityHeaders, handleCors, requireMethod, sendError } from '../../_lib/http.js';
 import { enforceRateLimit } from '../../_lib/rateLimit.js';
 import { attachRequestId, recordLatencyMs, recordMetric } from '../../_lib/telemetry.js';
 import { isValidEventId } from '../../_lib/validation.js';
-
-const CACHE_KEY = 'announcements:published:v1';
-const CACHE_TTL_MS = 15_000;
 
 interface PublicAnnouncement {
   id: string;
@@ -79,32 +78,22 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
       }
     }
 
-    let allPublished: PublicAnnouncement[];
-    const cached = publicCache.get<PublicAnnouncement[]>(CACHE_KEY);
-    if (cached) {
-      recordMetric('cacheHits');
-      allPublished = cached.value;
-    } else {
-      recordMetric('cacheMisses');
-      const db = getAdminDb();
-      const snap = await db
-        .collection('announcements')
-        .where('published', '==', true)
-        .limit(100)
-        .get();
+    const db = getAdminDb();
+    const snap = await db
+      .collection('announcements')
+      .where('published', '==', true)
+      .limit(100)
+      .get();
 
-      allPublished = snap.docs
-        .map((doc) => sanitizePublic(doc.id, doc.data() as Record<string, unknown>))
-        .sort((a, b) => {
-          const pinDiff = Number(b.pinned) - Number(a.pinned);
-          if (pinDiff !== 0) return pinDiff;
-          const timeA = a.updatedAt ? Date.parse(a.updatedAt) : 0;
-          const timeB = b.updatedAt ? Date.parse(b.updatedAt) : 0;
-          return timeB - timeA;
-        });
-
-      publicCache.set(CACHE_KEY, allPublished, CACHE_TTL_MS);
-    }
+    const allPublished = snap.docs
+      .map((doc) => sanitizePublic(doc.id, doc.data() as Record<string, unknown>))
+      .sort((a, b) => {
+        const pinDiff = Number(b.pinned) - Number(a.pinned);
+        if (pinDiff !== 0) return pinDiff;
+        const timeA = a.updatedAt ? Date.parse(a.updatedAt) : 0;
+        const timeB = b.updatedAt ? Date.parse(b.updatedAt) : 0;
+        return timeB - timeA;
+      });
 
     const announcements =
       targetEventIds.size === 0
@@ -113,15 +102,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
             (a) => a.scope === 'general' || (a.eventId && targetEventIds.has(a.eventId))
           );
 
-    const payload = { ok: true as const, announcements };
-    const etagKey = `${CACHE_KEY}:${Array.from(targetEventIds).sort().join(',')}`;
-    const responseEtag = publicCache.set(etagKey, payload, CACHE_TTL_MS);
-
-    res.setHeader('Cache-Control', 'public, max-age=15, s-maxage=30, stale-while-revalidate=60');
-    if (sendNotModifiedIfMatch(req, res, responseEtag)) {
-      return;
-    }
-    res.status(200).json(payload);
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('X-Cache', 'BYPASS');
+    res.status(200).json({ ok: true as const, announcements });
   } catch (err) {
     recordMetric('errors');
     const message = err instanceof Error ? err.message : '';

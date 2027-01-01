@@ -6,7 +6,6 @@ import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { FieldValue } from 'firebase-admin/firestore';
 import { writeAuditLogInTx } from '../../_lib/audit.js';
 import { requireAdmin, requireOrganizerOrAdmin } from '../../_lib/authMiddleware.js';
-import { publicCache } from '../../_lib/cache.js';
 import { getAdminDb } from '../../_lib/firebaseAdmin.js';
 import {
   applySecurityHeaders,
@@ -179,7 +178,7 @@ const createAnnouncementHandler = requireAdmin(async (req, res, user) => {
       return;
     }
 
-    publicCache.invalidatePrefix('announcements:');
+    // GET /api/announcements reads live with no-store so updates propagate immediately across instances.
     res.status(outcome.status).json({ ok: true, announcement: outcome.announcement });
   } catch (err) {
     const message = err instanceof Error ? err.message : '';
@@ -348,7 +347,7 @@ const updateAnnouncementHandler = requireAdmin(async (req, res, user) => {
       return;
     }
 
-    publicCache.invalidatePrefix('announcements:');
+    // GET /api/announcements reads live with no-store so updates propagate immediately across instances.
     res.status(outcome.status).json({ ok: true, announcement: outcome.announcement });
   } catch (err) {
     const message = err instanceof Error ? err.message : '';

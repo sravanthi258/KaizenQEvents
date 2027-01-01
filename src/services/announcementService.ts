@@ -41,6 +41,7 @@ export const announcementService = {
     try {
       const response = await fetch(url, {
         method: 'GET',
+        cache: 'no-store',
         headers: { Accept: 'application/json' },
       });
       const contentType = response.headers.get('content-type') || '';

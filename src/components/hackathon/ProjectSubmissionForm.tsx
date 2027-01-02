@@ -55,6 +55,8 @@ export const ProjectSubmissionForm: React.FC<ProjectSubmissionFormProps> = ({
   const [demoUrl, setDemoUrl] = useState(submission?.demoUrl || '');
   const [videoUrl, setVideoUrl] = useState(submission?.videoUrl || '');
   const [deckUrl, setDeckUrl] = useState(submission?.deckUrl || '');
+  const [techStack, setTechStack] = useState((submission?.techStack || []).join(', '));
+  const [imageUrl, setImageUrl] = useState(submission?.imageUrl || '');
   const [isPublic, setIsPublic] = useState(submission?.isPublic === true);
   const [savingMode, setSavingMode] = useState<'draft' | 'final' | null>(null);
   const [showConfirmModal, setShowConfirmModal] = useState(false);
@@ -89,6 +91,8 @@ export const ProjectSubmissionForm: React.FC<ProjectSubmissionFormProps> = ({
     setDemoUrl(submission?.demoUrl || '');
     setVideoUrl(submission?.videoUrl || '');
     setDeckUrl(submission?.deckUrl || '');
+    setTechStack((submission?.techStack || []).join(', '));
+    setImageUrl(submission?.imageUrl || '');
     setIsPublic(submission?.isPublic === true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [submission?.submissionId, submission?.updatedAt]);
@@ -113,6 +117,7 @@ export const ProjectSubmissionForm: React.FC<ProjectSubmissionFormProps> = ({
       ['Demo URL', demoUrl.trim()],
       ['Demo Video URL', videoUrl.trim()],
       ['Pitch Deck URL', deckUrl.trim()],
+      ['Preview Image URL', imageUrl.trim()],
     ];
     for (const [label, val] of optionalUrls) {
       if (val && !isHttpsUrl(val)) {
@@ -150,6 +155,12 @@ export const ProjectSubmissionForm: React.FC<ProjectSubmissionFormProps> = ({
       return;
     }
 
+    const parsedTechStack = techStack
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .slice(0, 12);
+
     setSavingMode(targetStatus);
     try {
       await teamService.submitProject({
@@ -160,6 +171,8 @@ export const ProjectSubmissionForm: React.FC<ProjectSubmissionFormProps> = ({
         tagline: tagline.trim(),
         description: description.trim(),
         track: track || undefined,
+        techStack: parsedTechStack.length > 0 ? parsedTechStack : undefined,
+        imageUrl: imageUrl.trim() || undefined,
         repoUrl: repoUrl.trim(),
         demoUrl: demoUrl.trim() || undefined,
         videoUrl: videoUrl.trim() || undefined,
@@ -483,6 +496,31 @@ export const ProjectSubmissionForm: React.FC<ProjectSubmissionFormProps> = ({
                   className="w-full px-4 py-2.5 bg-white border border-[#E8EAED] rounded-xl text-sm text-[#1A1A2E] focus:outline-none focus:border-[#4285F4] disabled:bg-[#F8F9FA] disabled:text-[#5F6368]"
                 />
               </div>
+              <div>
+                <label className="block text-xs font-bold uppercase tracking-wider text-[#5F6368] mb-1.5">
+                  Tech Stack (Optional, comma-separated)
+                </label>
+                <input
+                  type="text"
+                  maxLength={240}
+                  value={techStack}
+                  onChange={(e) => setTechStack(e.target.value)}
+                  placeholder="React, TypeScript, Firebase, Gemini"
+                  className="w-full px-4 py-2.5 bg-white border border-[#E8EAED] rounded-xl text-sm text-[#1A1A2E] focus:outline-none focus:border-[#4285F4] disabled:bg-[#F8F9FA] disabled:text-[#5F6368]"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold uppercase tracking-wider text-[#5F6368] mb-1.5">
+                  Preview Image URL (Optional, https://)
+                </label>
+                <input
+                  type="url"
+                  value={imageUrl}
+                  onChange={(e) => setImageUrl(e.target.value)}
+                  placeholder="https://.../screenshot.png"
+                  className="w-full px-4 py-2.5 bg-white border border-[#E8EAED] rounded-xl text-sm text-[#1A1A2E] focus:outline-none focus:border-[#4285F4] disabled:bg-[#F8F9FA] disabled:text-[#5F6368]"
+                />
+              </div>
             </div>
 
             {/* Public visibility opt-in (default false; no public exposure in Stage 2A) */}
@@ -499,9 +537,9 @@ export const ProjectSubmissionForm: React.FC<ProjectSubmissionFormProps> = ({
                     Allow my project to be displayed publicly.
                   </span>
                   <span className="block text-xs text-[#5F6368] mt-0.5">
-                    Private by default. Projects are not publicly visible yet; this setting prepares
-                    your preference for the upcoming gallery release. Internal IDs, emails, and
-                    phone numbers are never exposed.
+                    Private by default. Only finalized, opted-in projects approved by an admin
+                    appear in the public showcase. Internal IDs, emails, and phone numbers are never
+                    exposed.
                   </span>
                 </span>
               </label>

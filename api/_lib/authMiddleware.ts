@@ -6,7 +6,7 @@ import type { DecodedIdToken } from 'firebase-admin/auth';
 import { getAdminAuth } from './firebaseAdmin.js';
 import { sendError } from './http.js';
 
-export type UserRole = 'admin' | 'organizer' | 'student';
+export type UserRole = 'admin' | 'organizer' | 'judge' | 'mentor' | 'student';
 
 export interface AuthUser {
   uid: string;
@@ -15,6 +15,8 @@ export interface AuthUser {
   role: UserRole;
   isAdmin: boolean;
   isOrganizer: boolean;
+  isJudge: boolean;
+  isMentor: boolean;
   claims: DecodedIdToken;
 }
 
@@ -43,11 +45,23 @@ export function resolveRoleFromClaims(decoded: DecodedIdToken): {
   role: UserRole;
   isAdmin: boolean;
   isOrganizer: boolean;
+  isJudge: boolean;
+  isMentor: boolean;
 } {
   const isAdmin = decoded.admin === true || decoded.role === 'admin';
   const isOrganizer = isAdmin || decoded.role === 'organizer';
-  const role: UserRole = isAdmin ? 'admin' : isOrganizer ? 'organizer' : 'student';
-  return { role, isAdmin, isOrganizer };
+  const isJudge = isAdmin || decoded.role === 'judge';
+  const isMentor = isAdmin || decoded.role === 'mentor';
+  const role: UserRole = isAdmin
+    ? 'admin'
+    : decoded.role === 'organizer'
+      ? 'organizer'
+      : decoded.role === 'judge'
+        ? 'judge'
+        : decoded.role === 'mentor'
+          ? 'mentor'
+          : 'student';
+  return { role, isAdmin, isOrganizer, isJudge, isMentor };
 }
 
 /**
@@ -93,7 +107,7 @@ export async function authenticateRequest(
     return null;
   }
 
-  const { role, isAdmin, isOrganizer } = resolveRoleFromClaims(decoded);
+  const { role, isAdmin, isOrganizer, isJudge, isMentor } = resolveRoleFromClaims(decoded);
 
   return {
     uid: decoded.uid,
@@ -102,6 +116,8 @@ export async function authenticateRequest(
     role,
     isAdmin,
     isOrganizer,
+    isJudge,
+    isMentor,
     claims: decoded,
   };
 }
@@ -143,4 +159,18 @@ export function requireOrganizerOrAdmin(
   verifyToken?: TokenVerifier
 ) {
   return requireRole(['admin', 'organizer'], handler, verifyToken);
+}
+
+export function requireJudgeOrAdmin(
+  handler: AuthenticatedHandler,
+  verifyToken?: TokenVerifier
+) {
+  return requireRole(['admin', 'judge'], handler, verifyToken);
+}
+
+export function requireMentorOrAdmin(
+  handler: AuthenticatedHandler,
+  verifyToken?: TokenVerifier
+) {
+  return requireRole(['admin', 'mentor'], handler, verifyToken);
 }

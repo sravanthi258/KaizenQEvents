@@ -10,6 +10,7 @@ import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { FieldValue } from 'firebase-admin/firestore';
 import { requireAuth } from '../../_lib/authMiddleware.js';
 import { getAdminDb } from '../../_lib/firebaseAdmin.js';
+import { sendInAppNotification } from '../../_lib/notifications.js';
 import {
   applySecurityHeaders,
   handleCors,
@@ -269,6 +270,16 @@ const mutateRequestHandler = requireAuth(async (req, res, user) => {
       if (outcome.kind === 'error') {
         sendError(res, outcome.status, outcome.code, outcome.message);
         return;
+      }
+      const reqObj = outcome.data.request as Record<string, unknown> | undefined;
+      if (reqObj?.leaderUid && reqObj.leaderUid !== user.uid) {
+        void sendInAppNotification(db, {
+          uid: String(reqObj.leaderUid),
+          title: `New team join request`,
+          message: `${String(reqObj.requesterName || 'A student')} requested to join ${String(reqObj.teamName || 'your team')}.`,
+          category: 'team',
+          link: `/events/${String(reqObj.eventId || '')}/team`,
+        });
       }
       res.status(outcome.status).json({ ok: true, action, ...outcome.data });
       return;

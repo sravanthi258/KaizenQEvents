@@ -68,6 +68,34 @@
       "destination": "/api/ops/announcements"
     },
     {
+      "source": "/api/notifications",
+      "destination": "/api/ops/notifications"
+    },
+    {
+      "source": "/api/certificates/mine",
+      "destination": "/api/ops/certificates"
+    },
+    {
+      "source": "/api/resources",
+      "destination": "/api/hackathons/resources"
+    },
+    {
+      "source": "/api/mentors",
+      "destination": "/api/hackathons/mentors"
+    },
+    {
+      "source": "/api/mentor-requests",
+      "destination": "/api/hackathons/mentor-requests"
+    },
+    {
+      "source": "/api/projects",
+      "destination": "/api/hackathons/projects"
+    },
+    {
+      "source": "/api/leaderboard",
+      "destination": "/api/hackathons/leaderboard"
+    },
+    {
       "source": "/api/cron/cleanup-pending-orders",
       "destination": "/api/ops/cleanup-pending-orders"
     },

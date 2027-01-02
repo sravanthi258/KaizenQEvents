@@ -4,6 +4,8 @@
 
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { publicCache, sendNotModifiedIfMatch } from '../../_lib/cache.js';
+import { isFirebaseAdminConfigured } from '../../_lib/env.js';
+import { getAdminDb } from '../../_lib/firebaseAdmin.js';
 import { applySecurityHeaders, handleCors, requireMethod, sendError } from '../../_lib/http.js';
 import { enforceRateLimit } from '../../_lib/rateLimit.js';
 import { withRetry } from '../../_lib/retry.js';
@@ -145,6 +147,35 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
   if (!certId || !CERT_ID_PATTERN.test(certId)) {
     sendError(res, 400, 'INVALID_CERTIFICATE_ID', 'Please provide a valid certificate ID.');
     return;
+  }
+
+  // Stage 3: Check platform-issued Firestore certificates first (no-store so revocations reflect immediately).
+  if (isFirebaseAdminConfigured()) {
+    try {
+      const db = getAdminDb();
+      const certSnap = await db.collection('certificates').doc(certId.toUpperCase()).get();
+      if (certSnap.exists) {
+        const d = certSnap.data() as Record<string, unknown>;
+        res.setHeader('Cache-Control', 'no-store');
+        if (d.revoked === true) {
+          res.status(404).json({ ok: true, found: false, revoked: true, certificate: null });
+          return;
+        }
+        const certificate: NormalizedCertificate = {
+          fullName: String(d.recipientName || ''),
+          certificateId: String(d.certificateId || certSnap.id),
+          completionDate: String(d.issuedAt || ''),
+          course: String(d.eventTitle || 'Kaizen Q Events'),
+          organization: 'Kaizen Q Events',
+          verificationUrl: String(d.verificationUrl || `/verify?cert=${encodeURIComponent(certSnap.id)}`),
+          pdfUrl: '',
+        };
+        res.status(200).json({ ok: true, found: true, certificate, type: d.type || 'participation', placementLabel: d.placementLabel || '' });
+        return;
+      }
+    } catch {
+      // Fall through to legacy registry proxy if Firestore is temporarily unreachable
+    }
   }
 
   const cacheKey = `cert:${certId.toUpperCase()}`;

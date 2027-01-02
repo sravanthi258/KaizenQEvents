@@ -7,6 +7,7 @@ import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { FieldValue } from 'firebase-admin/firestore';
 import { requireAuth } from '../../_lib/authMiddleware.js';
 import { getAdminDb } from '../../_lib/firebaseAdmin.js';
+import { sendBulkNotifications } from '../../_lib/notifications.js';
 import {
   applySecurityHeaders,
   handleCors,
@@ -144,6 +145,19 @@ const submitProjectHandler = requireAuth(async (req, res, user) => {
     return;
   }
 
+  const imageCheck = validateHttpsUrl(body.imageUrl);
+  if (!imageCheck.ok) {
+    sendError(res, 400, 'INVALID_IMAGE_URL', `Project image URL invalid: ${imageCheck.reason}`);
+    return;
+  }
+
+  const techStack = Array.isArray(body.techStack)
+    ? body.techStack
+        .filter((t): t is string => typeof t === 'string' && t.trim().length > 0)
+        .map((t) => cleanText(t, 40))
+        .slice(0, 12)
+    : undefined;
+
   try {
     const db = getAdminDb();
     const teamRef = db.collection('teams').doc(teamId);
@@ -279,6 +293,13 @@ const submitProjectHandler = requireAuth(async (req, res, user) => {
         demoUrl: demoCheck.url,
         videoUrl: videoCheck.url,
         deckUrl: deckCheck.url,
+        imageUrl: imageCheck.url || (typeof existingSub?.imageUrl === 'string' ? existingSub.imageUrl : ''),
+        techStack:
+          techStack !== undefined
+            ? techStack
+            : Array.isArray(existingSub?.techStack)
+              ? existingSub.techStack
+              : [],
         submissionStatus: targetStatus,
         isPublic: resolvedIsPublic,
         locked: existingSub?.locked === true,
@@ -334,6 +355,22 @@ const submitProjectHandler = requireAuth(async (req, res, user) => {
     if (outcome.kind === 'error') {
       sendError(res, outcome.status, outcome.code, outcome.message);
       return;
+    }
+
+    if (outcome.submission.submissionStatus === 'final') {
+      const recipients = Array.isArray(outcome.submission.memberUids)
+        ? (outcome.submission.memberUids as string[])
+        : [user.uid];
+      void sendBulkNotifications(
+        db,
+        recipients.map((uid) => ({
+          uid,
+          title: `Project submitted: ${String(outcome.submission.title || 'Hackathon Project')}`,
+          message: `Your team's final submission has been recorded for ${String(outcome.submission.eventId || '')}.`,
+          category: 'deadline' as const,
+          link: `/events/${String(outcome.submission.eventId || '')}/team`,
+        }))
+      );
     }
 
     res.status(200).json({ ok: true, submission: outcome.submission });

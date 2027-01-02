@@ -1,12 +1,15 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { Menu, X, LogOut, Ticket, Sparkles, LayoutDashboard } from 'lucide-react';
+import { Menu, X, LogOut, Ticket, Sparkles, LayoutDashboard, Bell, Gavel, Search } from 'lucide-react';
 import { Button } from '../ui';
 import { cn } from '../../utils';
 import { useAuth } from '../../context/AuthContext';
+import { platformService } from '../../services/platformService';
+import { GlobalSearchModal } from './GlobalSearchModal';
 
 const navLinks = [
   { label: 'Events', href: '/events' },
+  { label: 'Showcase', href: '/projects' },
   { label: 'Communities', href: '/communities' },
   { label: 'Organizers', href: '/organizers' },
   { label: 'About', href: '/about' },
@@ -17,11 +20,43 @@ export const Header: React.FC = () => {
   const [scrolled, setScrolled] = useState(false);
   const [userDropdownOpen, setUserDropdownOpen] = useState(false);
   const [avatarError, setAvatarError] = useState(false);
+  const [unreadCount, setUnreadCount] = useState(0);
+  const [searchOpen, setSearchOpen] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setSearchOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
 
   const location = useLocation();
   const navigate = useNavigate();
   const { user, isLoggedIn, logout } = useAuth();
+
+  useEffect(() => {
+    if (!isLoggedIn || !user?.uid) {
+      setUnreadCount(0);
+      return;
+    }
+    let active = true;
+    void platformService
+      .getNotifications()
+      .then((res) => {
+        if (active) setUnreadCount(res.unreadCount || 0);
+      })
+      .catch(() => {
+        // Keep header non-blocking if notifications API is unreachable
+      });
+    return () => {
+      active = false;
+    };
+  }, [isLoggedIn, user?.uid, location.pathname]);
 
   useEffect(() => {
     const handleScroll = () => setScrolled(window.scrollY > 12);
@@ -133,7 +168,31 @@ export const Header: React.FC = () => {
             </nav>
 
             {/* Right: Auth / User Profile */}
-            <div className="flex items-center gap-3">
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setSearchOpen(true)}
+                aria-label="Search events, projects, resources, and mentors"
+                title="Search (Ctrl+K)"
+                className="p-2 rounded-full text-[#5F6368] hover:bg-[#F8F9FA] hover:text-[#1A1A2E] transition-colors cursor-pointer"
+              >
+                <Search size={18} />
+              </button>
+              {isLoggedIn && user && (
+                <button
+                  type="button"
+                  onClick={() => navigate('/notifications')}
+                  aria-label="Notifications"
+                  className="relative p-2 rounded-full text-[#5F6368] hover:bg-[#F8F9FA] hover:text-[#1A1A2E] transition-colors cursor-pointer"
+                >
+                  <Bell size={18} />
+                  {unreadCount > 0 && (
+                    <span className="absolute -top-0.5 -right-0.5 min-w-[17px] h-[17px] px-1 rounded-full bg-[#EA4335] text-white text-[10px] font-bold flex items-center justify-center leading-none">
+                      {unreadCount > 99 ? '99+' : unreadCount}
+                    </span>
+                  )}
+                </button>
+              )}
               {isLoggedIn && user ? (
                 <div className="relative" ref={dropdownRef}>
                   <button
@@ -198,6 +257,16 @@ export const Header: React.FC = () => {
                         >
                           <LayoutDashboard size={15} className="text-[#4285F4]" />
                           My Bootcamps & Registered Tickets
+                        </button>
+                        <button
+                          onClick={() => {
+                            setUserDropdownOpen(false);
+                            navigate('/judge');
+                          }}
+                          className="w-full px-4 py-2.5 text-left text-xs font-medium text-[#5F6368] hover:bg-[#F8F9FA] flex items-center gap-2.5 cursor-pointer"
+                        >
+                          <Gavel size={15} className="text-[#9333EA]" />
+                          Judge Portal
                         </button>
                         <button
                           onClick={() => {
@@ -350,6 +419,7 @@ export const Header: React.FC = () => {
           )}
         </div>
       </div>
+      <GlobalSearchModal open={searchOpen} onClose={() => setSearchOpen(false)} />
     </>
   );
 };

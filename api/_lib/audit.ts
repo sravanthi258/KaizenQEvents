@@ -7,7 +7,20 @@ import type { AuthUser } from './authMiddleware.js';
 export interface AuditLogInput {
   action: string;
   actor: AuthUser;
-  targetType: 'event' | 'coupon' | 'registration' | 'team' | 'submission' | 'announcement';
+  targetType:
+    | 'event'
+    | 'coupon'
+    | 'registration'
+    | 'team'
+    | 'submission'
+    | 'announcement'
+    | 'resource'
+    | 'mentor'
+    | 'mentor_request'
+    | 'judge'
+    | 'score'
+    | 'result'
+    | 'certificate';
   targetId: string;
   summary: string;
   metadata?: Record<string, string | number | boolean | null>;

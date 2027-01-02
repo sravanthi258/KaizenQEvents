@@ -9,6 +9,7 @@ import { enqueueAppsScriptSync } from '../_lib/appsScript.js';
 import { requireAuth } from '../_lib/authMiddleware.js';
 import { evaluateCouponDocument, normalizeCouponCode } from '../_lib/coupons.js';
 import { getAdminDb } from '../_lib/firebaseAdmin.js';
+import { sendInAppNotification } from '../_lib/notifications.js';
 import {
   applySecurityHeaders,
   handleCors,
@@ -260,6 +261,15 @@ const freeRegistrationHandler = requireAuth(async (req, res, user) => {
       amount: 0,
       status: outcome.couponCode ? 'REGISTERED (100% OFF VIA COUPON)' : 'REGISTERED (FREE)',
       couponCode: outcome.couponCode,
+    });
+
+    // Best-effort Stage 4 in-app notification
+    void sendInAppNotification(db, {
+      uid: user.uid,
+      title: `Registered: ${outcome.eventTitle}`,
+      message: `Your registration is confirmed. Event pass ID: ${outcome.ticketId}.`,
+      category: 'registration',
+      link: `/pass/${outcome.ticketId}`,
     });
 
     res.status(201).json({

@@ -68,6 +68,7 @@ export const CertificateVerificationPage: React.FC = () => {
   const [loading, setLoading] = useState<boolean>(!!certIdParam);
   const [networkError, setNetworkError] = useState<boolean>(false);
   const [certificate, setCertificate] = useState<CertificateData | null>(null);
+  const [verificationStatus, setVerificationStatus] = useState<'valid' | 'revoked' | 'not_found' | null>(null);
   const [copiedLink, setCopiedLink] = useState<boolean>(false);
   const [copiedId, setCopiedId] = useState<boolean>(false);
 
@@ -86,6 +87,7 @@ export const CertificateVerificationPage: React.FC = () => {
       if (!certIdParam || !certIdParam.trim()) {
         setLoading(false);
         setCertificate(null);
+        setVerificationStatus(null);
         setNetworkError(false);
         return;
       }
@@ -93,10 +95,12 @@ export const CertificateVerificationPage: React.FC = () => {
       setLoading(true);
       setNetworkError(false);
       setCertificate(null);
+      setVerificationStatus(null);
 
       try {
-        const result = await certificateService.getCertificateById(certIdParam.trim());
-        setCertificate(result);
+        const result = await certificateService.verifyCertificateById(certIdParam.trim());
+        setVerificationStatus(result.status);
+        setCertificate(result.certificate);
       } catch (err) {
         console.error('Certificate verification failed:', err);
         setNetworkError(true);
@@ -362,8 +366,54 @@ export const CertificateVerificationPage: React.FC = () => {
           </Card>
         )}
 
-        {/* 4. Invalid / Not Found State */}
-        {!loading && !networkError && certIdParam && !certificate && (
+        {/* 4a. Revoked Certificate State */}
+        {!loading && !networkError && certIdParam && verificationStatus === 'revoked' && (
+          <Card className="text-center p-8 sm:p-12 border-[#FDE68A] shadow-sm bg-white space-y-6">
+            <div className="mx-auto w-16 h-16 rounded-full bg-[#FEF3C7] text-[#B45309] flex items-center justify-center">
+              <AlertCircle size={36} />
+            </div>
+
+            <div className="space-y-2">
+              <Badge variant="gold" size="md" label="CERTIFICATE REVOKED" icon={<AlertCircle size={16} />} />
+              <Typography variant="h2" color="navy" align="center" className="pt-2">
+                This Credential Has Been Revoked
+              </Typography>
+              <Typography variant="body" color="muted" align="center" className="max-w-lg mx-auto">
+                This Certificate ID existed in the Kaizen Q Events registry but has been revoked by an administrator and is no longer valid.
+              </Typography>
+            </div>
+
+            <div className="bg-[#FFFBEB] border border-[#FDE68A] p-4 rounded-xl max-w-sm mx-auto text-center space-y-1">
+              <Typography variant="caption" color="subtle">
+                Revoked Identifier
+              </Typography>
+              <Typography variant="mono" color="danger" className="text-lg">
+                {certIdParam}
+              </Typography>
+            </div>
+
+            <div className="flex flex-col sm:flex-row justify-center gap-3 pt-2">
+              <Button
+                variant="outline"
+                size="md"
+                onClick={() => {
+                  setManualCertId('');
+                  navigate('/verify');
+                }}
+              >
+                Verify Another ID
+              </Button>
+              <Link to="/about">
+                <Button variant="secondary" size="md">
+                  Contact Support
+                </Button>
+              </Link>
+            </div>
+          </Card>
+        )}
+
+        {/* 4b. Invalid / Not Found State */}
+        {!loading && !networkError && certIdParam && verificationStatus !== 'revoked' && !certificate && (
           <Card className="text-center p-8 sm:p-12 border-[#FFCDD2] shadow-sm bg-white space-y-6">
             <div className="mx-auto w-16 h-16 rounded-full bg-[#FFEBEE] text-[#EA4335] flex items-center justify-center">
               <XCircle size={36} />
@@ -449,7 +499,18 @@ export const CertificateVerificationPage: React.FC = () => {
               {/* Card Header with Navy & Gold Styling */}
               <div className="bg-gradient-to-r from-[#0F172A] to-[#1E293B] text-white p-6 sm:p-8 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                 <div className="space-y-1">
-                  <Badge variant="gold" size="sm" label="Official Credential" />
+                  <Badge
+                    variant="gold"
+                    size="sm"
+                    label={
+                      certificate.placementLabel ||
+                      (certificate.type === 'winner'
+                        ? 'Winner Credential'
+                        : certificate.type === 'runner_up'
+                          ? 'Runner-Up Credential'
+                          : 'Official Credential')
+                    }
+                  />
                   <Typography variant="h3" color="white" className="mt-2">
                     Certificate of Completion
                   </Typography>

@@ -6,6 +6,15 @@ export interface CertificateData {
   organization: string;
   verificationUrl: string;
   pdfUrl: string;
+  type?: string;
+  placementLabel?: string;
+}
+
+export type CertificateVerificationStatus = 'valid' | 'revoked' | 'not_found';
+
+export interface CertificateVerificationResult {
+  status: CertificateVerificationStatus;
+  certificate: CertificateData | null;
 }
 
 const getEnvVar = (key: string, defaultValue: string): string => {
@@ -115,11 +124,11 @@ export const certificateService = {
    * JSONP <script> injection has been completely removed for security.
    * Falls back to direct CORS JSON fetch only when `/api/*` is unavailable (e.g., local Vite dev).
    */
-  getCertificateById: async (certificateId: string): Promise<CertificateData | null> => {
+  verifyCertificateById: async (certificateId: string): Promise<CertificateVerificationResult> => {
     const trimmedId = certificateId.trim();
-    if (!trimmedId) return null;
+    if (!trimmedId) return { status: 'not_found', certificate: null };
 
-    // 1. Primary secure path: Vercel Serverless proxy (no JSONP, edge-cached)
+    // 1. Primary secure path: Vercel Serverless proxy (Firestore-first no-store + legacy fallback)
     try {
       const apiUrl = `${API_BASE_URL}/api/certificates/verify?cert=${encodeURIComponent(trimmedId)}`;
       const controller = new AbortController();
@@ -133,18 +142,44 @@ export const certificateService = {
         const contentType = response.headers.get('content-type') || '';
 
         if (contentType.includes('application/json')) {
-          if (response.status === 404 || response.status === 400) {
-            return null;
+          if (response.status === 404) {
+            const errPayload = (await response.json().catch(() => ({}))) as {
+              revoked?: boolean;
+            };
+            if (errPayload?.revoked === true) {
+              return { status: 'revoked', certificate: null };
+            }
+            return { status: 'not_found', certificate: null };
+          }
+          if (response.status === 400) {
+            return { status: 'not_found', certificate: null };
           }
           if (response.ok) {
             const payload = (await response.json()) as {
               found?: boolean;
+              revoked?: boolean;
+              type?: string;
+              placementLabel?: string;
               certificate?: CertificateData | null;
             };
-            if (payload.found === false || !payload.certificate) {
-              return null;
+            if (payload.revoked === true) {
+              return { status: 'revoked', certificate: null };
             }
-            return normalizeCertificateResponse(payload.certificate, trimmedId);
+            if (payload.found === false || !payload.certificate) {
+              return { status: 'not_found', certificate: null };
+            }
+            const normalized = normalizeCertificateResponse(payload.certificate, trimmedId);
+            if (!normalized) {
+              return { status: 'not_found', certificate: null };
+            }
+            return {
+              status: 'valid',
+              certificate: {
+                ...normalized,
+                ...(payload.type ? { type: payload.type } : {}),
+                ...(payload.placementLabel ? { placementLabel: payload.placementLabel } : {}),
+              },
+            };
           }
           if (response.status >= 500) {
             throw new Error(`Certificate verification API error (${response.status})`);
@@ -183,7 +218,7 @@ export const certificateService = {
         const queryUrl = `${endpoint}?action=verify&cert=${encodeURIComponent(trimmedId)}`;
         const rawResponse = await queryJsonWithTimeout(queryUrl, 7000);
         const cert = normalizeCertificateResponse(rawResponse, trimmedId);
-        if (cert) return cert;
+        if (cert) return { status: 'valid', certificate: cert };
       } catch (err) {
         lastError = err instanceof Error ? err : new Error(String(err));
       }
@@ -193,6 +228,11 @@ export const certificateService = {
       throw lastError;
     }
 
-    return null;
+    return { status: 'not_found', certificate: null };
+  },
+
+  getCertificateById: async (certificateId: string): Promise<CertificateData | null> => {
+    const result = await certificateService.verifyCertificateById(certificateId);
+    return result.status === 'valid' ? result.certificate : null;
   },
 };

@@ -27,6 +27,10 @@ type ModerationAction =
   | 'lockSubmission'
   | 'unlockSubmission'
   | 'reopenSubmission'
+  | 'approveShowcase'
+  | 'revokeShowcase'
+  | 'featureSubmission'
+  | 'unfeatureSubmission'
   | 'cancelRegistration';
 
 const ALLOWED_ACTIONS: ModerationAction[] = [
@@ -37,6 +41,10 @@ const ALLOWED_ACTIONS: ModerationAction[] = [
   'lockSubmission',
   'unlockSubmission',
   'reopenSubmission',
+  'approveShowcase',
+  'revokeShowcase',
+  'featureSubmission',
+  'unfeatureSubmission',
   'cancelRegistration',
 ];
 
@@ -45,6 +53,10 @@ const ADMIN_ONLY_ACTIONS: ModerationAction[] = [
   'lockSubmission',
   'unlockSubmission',
   'reopenSubmission',
+  'approveShowcase',
+  'revokeShowcase',
+  'featureSubmission',
+  'unfeatureSubmission',
 ];
 
 const MAX_SCAN_DOCS = 1000;
@@ -608,6 +620,71 @@ const postModerationActionHandler = requireOrganizerOrAdmin(async (req, res, use
             locked: false,
             submission: stripServerFields({ id: targetId, ...sub, ...reopenPatch }),
           },
+        };
+      }
+
+      if (
+        action === 'approveShowcase' ||
+        action === 'revokeShowcase' ||
+        action === 'featureSubmission' ||
+        action === 'unfeatureSubmission'
+      ) {
+        const subRef = db.collection('submissions').doc(targetId);
+        const subSnap = await tx.get(subRef);
+        if (!subSnap.exists) {
+          return {
+            kind: 'error',
+            status: 404,
+            code: 'SUBMISSION_NOT_FOUND',
+            message: 'Submission not found.',
+          };
+        }
+        const sub = subSnap.data() as Record<string, unknown>;
+        const patch: Record<string, unknown> = {
+          moderatedBy: user.uid,
+          updatedAt: nowIso,
+          updatedAtServer: FieldValue.serverTimestamp(),
+        };
+
+        if (action === 'approveShowcase') {
+          if (getEffectiveSubmissionStatus(sub) !== 'final') {
+            return { kind: 'error', status: 409, code: 'NOT_FINALIZED', message: 'Only finalized submissions can be published to the showcase.' };
+          }
+          if (sub.isPublic !== true) {
+            return { kind: 'error', status: 409, code: 'NO_PUBLIC_CONSENT', message: 'Student has not opted in to public display (isPublic is false).' };
+          }
+          if (sub.flagged === true) {
+            return { kind: 'error', status: 409, code: 'SUBMISSION_FLAGGED', message: 'Flagged submissions cannot be published to the showcase.' };
+          }
+          patch.showcaseApproved = true;
+          patch.showcaseApprovedAt = nowIso;
+        } else if (action === 'revokeShowcase') {
+          patch.showcaseApproved = false;
+          patch.featured = false;
+        } else if (action === 'featureSubmission') {
+          if (sub.showcaseApproved !== true) {
+            return { kind: 'error', status: 409, code: 'NOT_SHOWCASE_APPROVED', message: 'Approve project for showcase before featuring it.' };
+          }
+          patch.featured = true;
+        } else {
+          patch.featured = false;
+        }
+
+        tx.update(subRef, patch);
+        writeAuditLogInTx(db, tx, {
+          action: `moderation.${action}`,
+          actor: user,
+          targetType: 'submission',
+          targetId,
+          summary: `${action} on submission "${targetId}"`,
+          metadata: {
+            previousStatus: sub.showcaseApproved === true ? 'showcase_approved' : 'private',
+            updatedStatus: patch.showcaseApproved === true ? 'showcase_approved' : action === 'revokeShowcase' ? 'private' : patch.featured === true ? 'featured' : 'unfeatured',
+          },
+        });
+        return {
+          kind: 'ok',
+          result: { action, targetId, submission: stripServerFields({ id: targetId, ...sub, ...patch }) },
         };
       }
 

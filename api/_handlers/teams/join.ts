@@ -6,6 +6,7 @@ import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { FieldValue } from 'firebase-admin/firestore';
 import { requireAuth } from '../../_lib/authMiddleware.js';
 import { getAdminDb } from '../../_lib/firebaseAdmin.js';
+import { sendInAppNotification } from '../../_lib/notifications.js';
 import {
   applySecurityHeaders,
   handleCors,
@@ -269,6 +270,17 @@ const joinTeamHandler = requireAuth(async (req, res, user) => {
     if (outcome.kind === 'error') {
       sendError(res, outcome.status, outcome.code, outcome.message);
       return;
+    }
+
+    // Best-effort Stage 4 in-app notification to team leader
+    if (outcome.team.leaderUid && outcome.team.leaderUid !== user.uid) {
+      void sendInAppNotification(db, {
+        uid: String(outcome.team.leaderUid),
+        title: `New member joined ${String(outcome.team.teamName || 'your team')}`,
+        message: `${memberName} joined your team using the invite code.`,
+        category: 'team',
+        link: `/events/${String(outcome.team.eventId || '')}/team`,
+      });
     }
 
     res.status(200).json({ ok: true, team: outcome.team });

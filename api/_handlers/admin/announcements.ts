@@ -359,13 +359,50 @@ const updateAnnouncementHandler = requireAdmin(async (req, res, user) => {
   }
 });
 
+const deleteAnnouncementHandler = requireAdmin(async (req, res, user) => {
+  const rawId = Array.isArray(req.query?.id) ? req.query.id[0] : req.query?.id;
+  const announcementId = typeof rawId === 'string' ? rawId.trim() : '';
+  if (!isValidAnnouncementId(announcementId)) {
+    sendError(res, 400, 'INVALID_ANNOUNCEMENT_ID', 'A valid announcement id is required.');
+    return;
+  }
+  try {
+    const db = getAdminDb();
+    const docRef = db.collection('announcements').doc(announcementId);
+    const snap = await docRef.get();
+    if (!snap.exists) {
+      sendError(res, 404, 'ANNOUNCEMENT_NOT_FOUND', 'Announcement not found.');
+      return;
+    }
+    const title = String((snap.data() as Record<string, unknown>).title || announcementId);
+    await db.runTransaction(async (tx) => {
+      tx.delete(docRef);
+      writeAuditLogInTx(db, tx, {
+        action: 'announcement.delete',
+        actor: user,
+        targetType: 'announcement',
+        targetId: announcementId,
+        summary: `Deleted announcement "${title}" (${announcementId})`,
+      });
+    });
+    res.status(200).json({ ok: true, deletedId: announcementId });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : '';
+    if (message.includes('Missing required server environment variable')) {
+      sendError(res, 503, 'SERVER_NOT_CONFIGURED', 'Announcements service is not configured.');
+      return;
+    }
+    sendError(res, 500, 'ANNOUNCEMENT_DELETE_FAILED', 'Unable to delete announcement right now.');
+  }
+});
+
 export default async function handler(req: VercelRequest, res: VercelResponse): Promise<void> {
   applySecurityHeaders(res);
 
-  if (handleCors(req, res, ['GET', 'POST', 'PATCH'])) {
+  if (handleCors(req, res, ['GET', 'POST', 'PATCH', 'DELETE'])) {
     return;
   }
-  if (!requireMethod(req, res, ['GET', 'POST', 'PATCH'])) {
+  if (!requireMethod(req, res, ['GET', 'POST', 'PATCH', 'DELETE'])) {
     return;
   }
 
@@ -375,6 +412,10 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
   }
   if (req.method === 'POST') {
     await createAnnouncementHandler(req, res);
+    return;
+  }
+  if (req.method === 'DELETE') {
+    await deleteAnnouncementHandler(req, res);
     return;
   }
   await updateAnnouncementHandler(req, res);

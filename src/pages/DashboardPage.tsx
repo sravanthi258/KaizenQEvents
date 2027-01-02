@@ -2,20 +2,23 @@ import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Calendar, MapPin, Ticket, Award, CheckCircle2,
-  ExternalLink, Building, ArrowRight, Printer, AlertCircle, RefreshCw
+  ExternalLink, Building, ArrowRight, Printer, AlertCircle, RefreshCw,
+  Bell, Download, BadgeCheck
 } from 'lucide-react';
 import { Button, Skeleton } from '../components/ui';
 import { AnnouncementsFeed } from '../components/announcements/AnnouncementsFeed';
 import { useAuth } from '../context/AuthContext';
 import { registrationService } from '../services/registration';
 import { announcementService } from '../services/announcementService';
+import { platformService } from '../services/platformService';
+import { downloadCertificatePdf } from '../utils/certificatePdf';
 import {
   eventCatalogService,
   getEventDurationLabel,
   getEventLocationLabel,
   getEventType,
 } from '../services/eventCatalogService';
-import type { AnnouncementRecord, Event } from '../types';
+import type { AnnouncementRecord, Event, IssuedCertificate } from '../types';
 import { formatDateRange, formatTimeRange } from '../utils';
 import { SEO } from '../components/SEO';
 
@@ -42,6 +45,7 @@ const DashboardPage: React.FC = () => {
   const [announcements, setAnnouncements] = useState<AnnouncementRecord[]>([]);
   const [announcementsLoading, setAnnouncementsLoading] = useState(true);
   const [announcementsError, setAnnouncementsError] = useState<string | null>(null);
+  const [certificates, setCertificates] = useState<IssuedCertificate[]>([]);
   const [reloadKey, setReloadKey] = useState(0);
 
   const loadAnnouncements = React.useCallback(async (eventIds: string[]) => {
@@ -73,9 +77,10 @@ const DashboardPage: React.FC = () => {
         setDashboardError(null);
       }
       try {
-        const [userRegs, catalogResult] = await Promise.all([
+        const [userRegs, catalogResult, certResult] = await Promise.all([
           registrationService.getUserRegistrations(user.email || ''),
           eventCatalogService.loadPublishedEvents(),
+          platformService.getMyCertificates().catch(() => ({ ok: true as const, certificates: [] as IssuedCertificate[] })),
         ]);
 
         const catalogById = new Map<string, Event>();
@@ -104,6 +109,7 @@ const DashboardPage: React.FC = () => {
         if (active) {
           setCatalogEvents(catalogResult.events);
           setMatchedEvents(mapped);
+          setCertificates(certResult.certificates || []);
           if (catalogResult.error) {
             setDashboardError('Live event catalog could not be fully refreshed. Showing available cached events.');
           }
@@ -177,6 +183,14 @@ const DashboardPage: React.FC = () => {
             </div>
 
             <div className="flex flex-wrap gap-3">
+              <Button
+                variant="outline"
+                size="md"
+                onClick={() => navigate('/notifications')}
+                leftIcon={<Bell size={16} />}
+              >
+                Notifications
+              </Button>
               <Button
                 variant="primary"
                 size="md"
@@ -381,6 +395,68 @@ const DashboardPage: React.FC = () => {
               >
                 Browse All Events & Register
               </Button>
+            </div>
+          )}
+        </div>
+
+        {/* Section: My Verified Certificates */}
+        <div className="space-y-4">
+          <div className="flex items-center justify-between">
+            <div>
+              <h2 className="text-xl font-bold text-[#1A1A2E]">My Verified Certificates</h2>
+              <p className="text-xs text-[#5F6368] mt-0.5">
+                Official participation, winner, and runner-up credentials issued on Kaizen Q Events.
+              </p>
+            </div>
+            <span className="text-xs font-bold bg-[#E8F5E9] text-[#2E7D32] px-3 py-1 rounded-full">
+              {certificates.length} Issued
+            </span>
+          </div>
+
+          {certificates.length === 0 ? (
+            <div className="bg-white border border-[#E8EAED] rounded-3xl p-8 text-center text-xs text-[#5F6368]">
+              No platform certificates have been issued to your account yet. Completed events and published winners will appear here.
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {certificates.map((cert) => (
+                <div
+                  key={cert.certificateId}
+                  className="bg-white border border-[#E8EAED] rounded-2xl p-5 shadow-sm flex flex-col justify-between gap-4"
+                >
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <span className="inline-flex items-center gap-1 text-[11px] font-bold uppercase tracking-wider bg-[#FFF8E1] text-[#B78103] border border-[#FFE082] px-2.5 py-0.5 rounded-full">
+                        <Award size={12} /> {cert.placementLabel || cert.type}
+                      </span>
+                      <span className="text-[11px] font-mono text-[#5F6368]">{cert.certificateId}</span>
+                    </div>
+                    <h3 className="text-base font-extrabold text-[#1A1A2E]">{cert.eventTitle}</h3>
+                    <p className="text-xs text-[#5F6368]">
+                      Awarded to <strong className="text-[#1A1A2E]">{cert.recipientName}</strong>
+                      {cert.issuedAt ? ` • ${new Date(cert.issuedAt).toLocaleDateString('en-IN')}` : ''}
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap gap-2 pt-3 border-t border-[#E8EAED]">
+                    <Button
+                      variant="primary"
+                      size="sm"
+                      leftIcon={<Download size={14} />}
+                      onClick={() => downloadCertificatePdf(cert)}
+                    >
+                      Download PDF
+                    </Button>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      leftIcon={<BadgeCheck size={14} />}
+                      onClick={() => navigate(`/verify?cert=${encodeURIComponent(cert.certificateId)}`)}
+                    >
+                      Verify
+                    </Button>
+                  </div>
+                </div>
+              ))}
             </div>
           )}
         </div>

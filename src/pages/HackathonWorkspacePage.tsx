@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { ChevronLeft, Trophy, AlertCircle } from 'lucide-react';
+import { ChevronLeft, Trophy, AlertCircle, Globe, Award } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { announcementService } from '../services/announcementService';
 import { eventCatalogService, getEventType } from '../services/eventCatalogService';
@@ -17,6 +17,7 @@ import { Button, EmptyState, Skeleton } from '../components/ui';
 import { AnnouncementsFeed } from '../components/announcements/AnnouncementsFeed';
 import { TeamManagerCard } from '../components/hackathon/TeamManagerCard';
 import { ProjectSubmissionForm } from '../components/hackathon/ProjectSubmissionForm';
+import { ResourcesAndMentorsSection } from '../components/hackathon/ResourcesAndMentorsSection';
 import { SEO } from '../components/SEO';
 
 const HackathonWorkspacePage: React.FC = () => {
@@ -208,6 +209,22 @@ const HackathonWorkspacePage: React.FC = () => {
               </p>
             )}
           </div>
+          <div className="flex flex-wrap gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => navigate(`/events/${event.id}/leaderboard`)}
+            >
+              <Award size={14} className="mr-1.5" /> Leaderboard
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => navigate(`/projects?eventId=${encodeURIComponent(event.id)}`)}
+            >
+              <Globe size={14} className="mr-1.5" /> Showcase
+            </Button>
+          </div>
         </div>
 
         <AnnouncementsFeed
@@ -250,6 +267,8 @@ const HackathonWorkspacePage: React.FC = () => {
             onRefresh={loadWorkspace}
           />
         )}
+
+        <ResourcesAndMentorsSection eventId={event.id} />
       </div>
     </div>
   );

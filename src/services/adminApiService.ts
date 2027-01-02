@@ -70,6 +70,10 @@ export type ModerationAction =
   | 'lockSubmission'
   | 'unlockSubmission'
   | 'reopenSubmission'
+  | 'approveShowcase'
+  | 'revokeShowcase'
+  | 'featureSubmission'
+  | 'unfeatureSubmission'
   | 'cancelRegistration';
 
 /**
@@ -95,6 +99,12 @@ export const adminApiService = {
     return apiFetch('/api/admin/events', {
       method: 'PATCH',
       body: JSON.stringify(patch),
+    });
+  },
+
+  deleteEvent: async (id: string): Promise<{ ok: true; deletedId: string }> => {
+    return apiFetch(`/api/admin/events?id=${encodeURIComponent(id)}`, {
+      method: 'DELETE',
     });
   },
 
@@ -239,6 +249,12 @@ export const adminApiService = {
     return apiFetch('/api/admin/announcements', {
       method: 'PATCH',
       body: JSON.stringify(patch),
+    });
+  },
+
+  deleteAnnouncement: async (id: string): Promise<{ ok: true; deletedId: string }> => {
+    return apiFetch(`/api/admin/announcements?id=${encodeURIComponent(id)}`, {
+      method: 'DELETE',
     });
   },
 };

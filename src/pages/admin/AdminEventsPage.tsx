@@ -18,7 +18,16 @@ import {
   RotateCcw,
   ExternalLink,
   X,
+  BookOpen,
+  Users,
+  Gavel,
+  Trophy,
+  Award,
+  Trash2,
+  Globe,
+  Star,
 } from 'lucide-react';
+import { AdminPlatformTabs, type PlatformAdminTab } from '../../components/admin/AdminPlatformTabs';
 import { useAdminAuth } from '../../context/AdminAuthContext';
 import {
   adminApiService,
@@ -40,7 +49,9 @@ import type {
 } from '../../types';
 import { SEO } from '../../components/SEO';
 
-type AdminTab = 'events' | 'announcements' | 'coupons' | 'moderation' | 'audit';
+type AdminTab = 'events' | 'announcements' | 'coupons' | 'moderation' | 'audit' | PlatformAdminTab;
+
+const PLATFORM_TABS = new Set<string>(['resources', 'mentors', 'judges', 'results', 'certificates']);
 
 interface EventFormState {
   id: string;
@@ -548,6 +559,7 @@ const AdminEventsPage: React.FC = () => {
   const [newEventIds, setNewEventIds] = useState('');
 
   const loadActiveTab = useCallback(async () => {
+    if (PLATFORM_TABS.has(tab)) return;
     setLoading(true);
     setError('');
     try {
@@ -605,6 +617,7 @@ const AdminEventsPage: React.FC = () => {
   }, [tab, isAdmin, modType, modEventId, modSubStatus]);
 
   useEffect(() => {
+    if (PLATFORM_TABS.has(tab)) return;
     let active = true;
     const run = async () => {
       try {
@@ -695,6 +708,21 @@ const AdminEventsPage: React.FC = () => {
     }
   };
 
+  const handleDeleteEvent = async (evt: Event) => {
+    if (!window.confirm(`Delete event "${evt.title}" (${evt.id})? Existing registrations and teams are NOT removed.`)) {
+      return;
+    }
+    setError('');
+    setNotice('');
+    try {
+      await adminApiService.deleteEvent(evt.id);
+      setNotice(`Event "${evt.id}" deleted and logged to audit trail.`);
+      await loadActiveTab();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to delete event.');
+    }
+  };
+
   const resetAnnForm = () => {
     setEditingAnnId(null);
     setAnnTitle('');
@@ -770,6 +798,21 @@ const AdminEventsPage: React.FC = () => {
       await loadActiveTab();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to update announcement.');
+    }
+  };
+
+  const handleDeleteAnnouncement = async (ann: AnnouncementRecord) => {
+    if (!window.confirm(`Delete announcement "${ann.title}"?`)) {
+      return;
+    }
+    setError('');
+    setNotice('');
+    try {
+      await adminApiService.deleteAnnouncement(ann.id);
+      setNotice(`Announcement "${ann.title}" deleted and logged to audit trail.`);
+      await loadActiveTab();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to delete announcement.');
     }
   };
 
@@ -970,6 +1013,11 @@ const AdminEventsPage: React.FC = () => {
   const tabs: { id: AdminTab; label: string; icon: React.ReactNode; adminOnly?: boolean }[] = [
     { id: 'events', label: 'Events & Hackathons', icon: <CalendarPlus size={15} /> },
     { id: 'announcements', label: 'Announcements', icon: <Megaphone size={15} /> },
+    { id: 'resources', label: 'Resources', icon: <BookOpen size={15} /> },
+    { id: 'mentors', label: 'Mentors', icon: <Users size={15} /> },
+    { id: 'judges', label: 'Judges', icon: <Gavel size={15} />, adminOnly: true },
+    { id: 'results', label: 'Results', icon: <Trophy size={15} />, adminOnly: true },
+    { id: 'certificates', label: 'Certificates', icon: <Award size={15} />, adminOnly: true },
     { id: 'coupons', label: 'Coupons', icon: <Tag size={15} />, adminOnly: true },
     { id: 'moderation', label: 'Moderation', icon: <ShieldAlert size={15} /> },
     { id: 'audit', label: 'Audit Logs', icon: <ScrollText size={15} />, adminOnly: true },
@@ -1130,6 +1178,13 @@ const AdminEventsPage: React.FC = () => {
                             className="text-xs font-semibold text-blue-600 hover:underline"
                           >
                             {evt.published ? 'Unpublish' : 'Publish'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleDeleteEvent(evt)}
+                            className="inline-flex items-center gap-1 text-xs font-semibold text-red-600 hover:underline"
+                          >
+                            <Trash2 size={12} /> Delete
                           </button>
                         </td>
                       )}
@@ -1308,6 +1363,13 @@ const AdminEventsPage: React.FC = () => {
                             className="text-xs font-semibold text-blue-600 hover:underline"
                           >
                             {ann.published ? 'Unpublish' : 'Publish'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleDeleteAnnouncement(ann)}
+                            className="inline-flex items-center gap-1 text-xs font-semibold text-red-600 hover:underline"
+                          >
+                            <Trash2 size={12} /> Delete
                           </button>
                         </td>
                       )}
@@ -1773,6 +1835,46 @@ const AdminEventsPage: React.FC = () => {
                           >
                             <Flag size={13} /> {selectedSub.flagged ? 'Unflag' : 'Flag'}
                           </button>
+                          {isAdmin && effStatus === 'final' && (
+                            <>
+                              <button
+                                type="button"
+                                disabled={!selectedSub.isPublic && !selectedSub.showcaseApproved}
+                                title={
+                                  !selectedSub.isPublic && !selectedSub.showcaseApproved
+                                    ? 'Team must opt in to public display first'
+                                    : 'Approve or revoke public showcase visibility'
+                                }
+                                onClick={() =>
+                                  void handleModerate(
+                                    selectedSub.showcaseApproved ? 'revokeShowcase' : 'approveShowcase',
+                                    selId,
+                                    modNote
+                                  )
+                                }
+                                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-40 disabled:cursor-not-allowed"
+                              >
+                                <Globe size={13} />{' '}
+                                {selectedSub.showcaseApproved ? 'Revoke Showcase' : 'Approve Showcase'}
+                              </button>
+                              <button
+                                type="button"
+                                disabled={!selectedSub.showcaseApproved && !selectedSub.featured}
+                                title="Feature approved project at the top of the public showcase"
+                                onClick={() =>
+                                  void handleModerate(
+                                    selectedSub.featured ? 'unfeatureSubmission' : 'featureSubmission',
+                                    selId,
+                                    modNote
+                                  )
+                                }
+                                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold bg-purple-600 text-white hover:bg-purple-700 disabled:opacity-40 disabled:cursor-not-allowed"
+                              >
+                                <Star size={13} />{' '}
+                                {selectedSub.featured ? 'Unfeature' : 'Feature'}
+                              </button>
+                            </>
+                          )}
                         </>
                       );
                     })()}
@@ -1895,6 +1997,11 @@ const AdminEventsPage: React.FC = () => {
             </div>
           )}
         </div>
+      )}
+
+      {/* PLATFORM TABS: RESOURCES, MENTORS, JUDGES, RESULTS, CERTIFICATES */}
+      {PLATFORM_TABS.has(tab) && (
+        <AdminPlatformTabs tab={tab as PlatformAdminTab} isAdmin={isAdmin} />
       )}
 
       {/* TAB: AUDIT LOGS (ADMIN ONLY) */}

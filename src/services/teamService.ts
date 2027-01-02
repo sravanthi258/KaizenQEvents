@@ -36,6 +36,8 @@ export interface ProjectSubmissionInput {
   tagline: string;
   description: string;
   track?: string;
+  techStack?: string[];
+  imageUrl?: string;
   repoUrl: string;
   demoUrl?: string;
   videoUrl?: string;

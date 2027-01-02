@@ -214,6 +214,74 @@ service cloud.firestore {
       allow delete: if isAdmin();
     }
 
+    // --- 12c. Stage 2B — Learning Resources (`resources/{resourceId}`) ---
+    match /resources/{resourceId} {
+      allow read: if resource.data.published == true || isOrganizerOrAdmin();
+      allow create, update, delete: if false;
+    }
+
+    // --- 12d. Stage 2B — Mentor Profiles (`mentors/{mentorId}`) ---
+    match /mentors/{mentorId} {
+      allow read: if resource.data.active == true || isOrganizerOrAdmin();
+      allow create, update, delete: if false;
+    }
+
+    // --- 12e. Stage 2B — Mentor Support Requests (`mentorRequests/{requestId}`) ---
+    match /mentorRequests/{requestId} {
+      allow read: if isOrganizerOrAdmin() || (
+        isSignedIn() && (
+          resource.data.studentUid == request.auth.uid ||
+          (request.auth.token.role == 'mentor' && (
+            resource.data.mentorUid == request.auth.uid ||
+            resource.data.mentorUid == null
+          ))
+        )
+      );
+      allow create, update, delete: if false;
+    }
+
+    // --- 12f. Stage 2D — Judge Assignments (`eventJudges/{eventId}_{judgeUid}`) ---
+    match /eventJudges/{assignmentId} {
+      allow read: if isOrganizerOrAdmin() || (
+        isSignedIn() && resource.data.judgeUid == request.auth.uid
+      );
+      allow create, update, delete: if false;
+    }
+
+    // --- 12g. Stage 2D — Judge Scores (`judgeScores/{eventId}_{submissionId}_{judgeUid}`) ---
+    match /judgeScores/{scoreId} {
+      allow read: if isOrganizerOrAdmin() || (
+        isSignedIn() && resource.data.judgeUid == request.auth.uid
+      );
+      allow create, update, delete: if false;
+    }
+
+    // --- 12h. Stage 2E — Published Results (`results/{eventId}`) ---
+    match /results/{eventId} {
+      allow read: if resource.data.resultsPublished == true || isOrganizerOrAdmin();
+      allow create, update, delete: if false;
+    }
+
+    // --- 12i. Stage 3 — Issued Certificates (`certificates/{certificateId}`) ---
+    match /certificates/{certificateId} {
+      allow read: if isOrganizerOrAdmin() || (
+        isSignedIn() && resource.data.uid == request.auth.uid
+      );
+      allow create, update, delete: if false;
+    }
+
+    // --- 12j. Stage 4 — In-App Notifications (`notifications/{notificationId}`) ---
+    match /notifications/{notificationId} {
+      allow read: if isSignedIn() && resource.data.uid == request.auth.uid;
+      allow create, update, delete: if false;
+    }
+
+    // --- 12k. Stage 4 — Notification Preferences (`notificationPreferences/{uid}`) ---
+    match /notificationPreferences/{uid} {
+      allow read: if isOwner(uid) || isAdmin();
+      allow create, update, delete: if false;
+    }
+
     // --- 13. Default Deny ---
     match /{document=**} {
       allow read, write: if false;

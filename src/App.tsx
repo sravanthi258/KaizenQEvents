@@ -3,6 +3,7 @@ import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { HelmetProvider } from 'react-helmet-async';
 import { MainLayout } from './components/layout/MainLayout';
 import { Skeleton } from './components/ui';
+import { ErrorBoundary } from './components/ui/ErrorBoundary';
 import { AuthProvider } from './context/AuthContext';
 
 // Lazy-load pages for better performance
@@ -23,6 +24,13 @@ const TermsOfServicePage = lazy(() => import('./pages/TermsOfServicePage'));
 const EventPassPage = lazy(() => import('./pages/EventPassPage').then(m => ({ default: m.EventPassPage })));
 const VerifyPassPage = lazy(() => import('./pages/VerifyPassPage').then(m => ({ default: m.VerifyPassPage })));
 const CertificateVerificationPage = lazy(() => import('./pages/CertificateVerificationPage'));
+
+// Platform Pages (Stages 2C, 2D, 2E, 4)
+const ProjectsShowcasePage = lazy(() => import('./pages/ProjectsShowcasePage'));
+const ProjectDetailPage = lazy(() => import('./pages/ProjectDetailPage'));
+const LeaderboardPage = lazy(() => import('./pages/LeaderboardPage'));
+const JudgeDashboardPage = lazy(() => import('./pages/JudgeDashboardPage'));
+const NotificationsPage = lazy(() => import('./pages/NotificationsPage'));
 
 // Admin pages
 const AdminLoginPage = lazy(() => import('./pages/admin/AdminLoginPage'));
@@ -54,6 +62,7 @@ const PageLoader: React.FC = () => (
 const App: React.FC = () => {
   return (
     <HelmetProvider>
+      <ErrorBoundary>
       <AuthProvider>
         <AdminAuthProvider>
         <BrowserRouter>
@@ -218,6 +227,60 @@ const App: React.FC = () => {
               }
             />
             <Route
+              path="/events/:eventId/leaderboard"
+              element={
+                <MainLayout>
+                  <Suspense fallback={<PageLoader />}>
+                    <LeaderboardPage />
+                  </Suspense>
+                </MainLayout>
+              }
+            />
+            <Route
+              path="/projects"
+              element={
+                <MainLayout>
+                  <Suspense fallback={<PageLoader />}>
+                    <ProjectsShowcasePage />
+                  </Suspense>
+                </MainLayout>
+              }
+            />
+            <Route
+              path="/projects/:submissionId"
+              element={
+                <MainLayout>
+                  <Suspense fallback={<PageLoader />}>
+                    <ProjectDetailPage />
+                  </Suspense>
+                </MainLayout>
+              }
+            />
+            <Route
+              path="/judge"
+              element={
+                <MainLayout>
+                  <ProtectedRoute>
+                    <Suspense fallback={<PageLoader />}>
+                      <JudgeDashboardPage />
+                    </Suspense>
+                  </ProtectedRoute>
+                </MainLayout>
+              }
+            />
+            <Route
+              path="/notifications"
+              element={
+                <MainLayout>
+                  <ProtectedRoute>
+                    <Suspense fallback={<PageLoader />}>
+                      <NotificationsPage />
+                    </Suspense>
+                  </ProtectedRoute>
+                </MainLayout>
+              }
+            />
+            <Route
               path="/dashboard"
               element={
                 <MainLayout>
@@ -288,6 +351,7 @@ const App: React.FC = () => {
       </AdminAuthProvider>
 
     </AuthProvider>
+    </ErrorBoundary>
     </HelmetProvider>
   );
 };

@@ -543,14 +543,52 @@ const updateEventHandler = requireAdmin(async (req, res, user) => {
   }
 });
 
+const deleteEventHandler = requireAdmin(async (req, res, user) => {
+  const rawId = Array.isArray(req.query?.id) ? req.query.id[0] : req.query?.id;
+  const eventId = typeof rawId === 'string' ? rawId.trim() : '';
+  if (!isValidEventId(eventId)) {
+    sendError(res, 400, 'INVALID_EVENT_ID', 'A valid event id query parameter is required.');
+    return;
+  }
+  try {
+    const db = getAdminDb();
+    const eventRef = db.collection('events').doc(eventId);
+    const snap = await eventRef.get();
+    if (!snap.exists) {
+      sendError(res, 404, 'EVENT_NOT_FOUND', 'Event not found.');
+      return;
+    }
+    const eventTitle = String((snap.data() as Record<string, unknown>).title || eventId);
+    await db.runTransaction(async (tx) => {
+      tx.delete(eventRef);
+      writeAuditLogInTx(db, tx, {
+        action: 'event.delete',
+        actor: user,
+        targetType: 'event',
+        targetId: eventId,
+        summary: `Deleted event "${eventTitle}" (${eventId})`,
+      });
+    });
+    publicCache.invalidatePrefix('events:');
+    res.status(200).json({ ok: true, deletedId: eventId });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : '';
+    if (message.includes('Missing required server environment variable')) {
+      sendError(res, 503, 'SERVER_NOT_CONFIGURED', 'Admin event service is not configured.');
+      return;
+    }
+    sendError(res, 500, 'EVENT_DELETE_FAILED', 'Unable to delete event right now.');
+  }
+});
+
 export default async function handler(req: VercelRequest, res: VercelResponse): Promise<void> {
   applySecurityHeaders(res);
 
-  if (handleCors(req, res, ['GET', 'POST', 'PATCH'])) {
+  if (handleCors(req, res, ['GET', 'POST', 'PATCH', 'DELETE'])) {
     return;
   }
 
-  if (!requireMethod(req, res, ['GET', 'POST', 'PATCH'])) {
+  if (!requireMethod(req, res, ['GET', 'POST', 'PATCH', 'DELETE'])) {
     return;
   }
 
@@ -560,6 +598,10 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
   }
   if (req.method === 'POST') {
     await createEventHandler(req, res);
+    return;
+  }
+  if (req.method === 'DELETE') {
+    await deleteEventHandler(req, res);
     return;
   }
   await updateEventHandler(req, res);

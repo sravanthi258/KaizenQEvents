@@ -27,7 +27,7 @@
 import { initializeApp, applicationDefault } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
 
-const VALID_ROLES = new Set(['admin', 'organizer', 'student']);
+const VALID_ROLES = new Set(['admin', 'organizer', 'judge', 'mentor', 'student']);
 const VALID_FLAGS = new Set(['--dry-run', '--revoke']);
 
 const rawArgs = process.argv.slice(2);
@@ -42,7 +42,7 @@ if (unknownFlags.length > 0) {
 const flags = new Set(rawFlags);
 const positional = rawArgs.filter((a) => !a.startsWith('-'));
 if (positional.length !== 2) {
-  console.error('Usage: node scripts/set-admin-claim.mjs <email-or-uid> <admin|organizer|student> [--dry-run] [--revoke]');
+  console.error('Usage: node scripts/set-admin-claim.mjs <email-or-uid> <admin|organizer|judge|mentor|student> [--dry-run] [--revoke]');
   process.exit(1);
 }
 
@@ -51,7 +51,7 @@ const isDryRun = flags.has('--dry-run');
 const shouldRevoke = flags.has('--revoke');
 
 if (!identifier || !role || !VALID_ROLES.has(role)) {
-  console.error('Usage: node scripts/set-admin-claim.mjs <email-or-uid> <admin|organizer|student> [--dry-run] [--revoke]');
+  console.error('Usage: node scripts/set-admin-claim.mjs <email-or-uid> <admin|organizer|judge|mentor|student> [--dry-run] [--revoke]');
   process.exit(1);
 }
 

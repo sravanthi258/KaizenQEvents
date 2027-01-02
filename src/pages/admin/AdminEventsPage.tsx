@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   CalendarPlus,
   Tag,
@@ -14,6 +14,10 @@ import {
   XCircle,
   Pencil,
   Pin,
+  Eye,
+  RotateCcw,
+  ExternalLink,
+  X,
 } from 'lucide-react';
 import { useAdminAuth } from '../../context/AdminAuthContext';
 import {
@@ -21,7 +25,9 @@ import {
   type AdminAuditLog,
   type AdminCoupon,
   type AdminEventInput,
+  type ModerationAction,
   type ModerationType,
+  type SubmissionStatusFilter,
 } from '../../services/adminApiService';
 import type {
   AnnouncementPriority,
@@ -476,6 +482,15 @@ const EventFieldsGrid: React.FC<{
   );
 };
 
+function isSafeHttpsUrl(raw: string): boolean {
+  try {
+    const parsed = new URL(raw);
+    return parsed.protocol === 'https:' && parsed.hostname.includes('.');
+  } catch {
+    return false;
+  }
+}
+
 const AdminEventsPage: React.FC = () => {
   const { isAdmin } = useAdminAuth();
   const [tab, setTab] = useState<AdminTab>('events');
@@ -489,7 +504,26 @@ const AdminEventsPage: React.FC = () => {
   const [auditLogs, setAuditLogs] = useState<AdminAuditLog[]>([]);
   const [modType, setModType] = useState<ModerationType>('teams');
   const [modEventId, setModEventId] = useState('');
+  const [modSubStatus, setModSubStatus] = useState<SubmissionStatusFilter>('all');
   const [modItems, setModItems] = useState<Record<string, unknown>[]>([]);
+  const [modHasMore, setModHasMore] = useState(false);
+  const [modNextCursor, setModNextCursor] = useState<string | null>(null);
+  const [modTruncated, setModTruncated] = useState(false);
+  const [selectedSub, setSelectedSub] = useState<Record<string, unknown> | null>(null);
+  const selectedSubRef = useRef<Record<string, unknown> | null>(null);
+  useEffect(() => {
+    selectedSubRef.current = selectedSub;
+  }, [selectedSub]);
+  const [modNote, setModNote] = useState('');
+  const [subAuditLogs, setSubAuditLogs] = useState<AdminAuditLog[]>([]);
+  const [subAuditHasMore, setSubAuditHasMore] = useState(false);
+  const [subAuditNextCursor, setSubAuditNextCursor] = useState<string | null>(null);
+  const [subAuditLoading, setSubAuditLoading] = useState(false);
+  const [confirmReopenTarget, setConfirmReopenTarget] = useState<{
+    id: string;
+    title: string;
+    note?: string;
+  } | null>(null);
 
   // Event create/edit form states
   const [createForm, setCreateForm] = useState<EventFormState>(EMPTY_EVENT_FORM);
@@ -527,8 +561,38 @@ const AdminEventsPage: React.FC = () => {
         const res = await adminApiService.listCoupons();
         setCoupons(res.coupons || []);
       } else if (tab === 'moderation') {
-        const res = await adminApiService.listModeration(modType, modEventId);
-        setModItems(res.items || []);
+        const res = await adminApiService.listModeration(
+          modType,
+          modEventId,
+          50,
+          modType === 'submissions' ? modSubStatus : undefined
+        );
+        const items = res.items || [];
+        setModItems(items);
+        setModHasMore(Boolean(res.hasMore));
+        setModNextCursor(res.nextCursor ?? null);
+        setModTruncated(Boolean(res.truncated));
+
+        // Keep an open submission detail modal synchronized when clicking Refresh,
+        // regardless of active filters or which page the submission came from.
+        const currentSel = selectedSubRef.current;
+        if (modType === 'submissions' && currentSel) {
+          const selId = String(currentSel.id || currentSel.submissionId || '');
+          const foundInPage = items.find(
+            (item) => String(item.id || item.submissionId || '') === selId
+          );
+          if (foundInPage) {
+            setSelectedSub(foundInPage);
+          } else if (selId) {
+            const lookup = await adminApiService.getSubmissionById(selId);
+            if (lookup.targetFound && lookup.submission) {
+              setSelectedSub(lookup.submission);
+            } else {
+              setSelectedSub(null);
+              setNotice(`Submission "${selId}" no longer exists or was deleted.`);
+            }
+          }
+        }
       } else if (tab === 'audit' && isAdmin) {
         const res = await adminApiService.listAuditLogs();
         setAuditLogs(res.logs || []);
@@ -538,7 +602,7 @@ const AdminEventsPage: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  }, [tab, isAdmin, modType, modEventId]);
+  }, [tab, isAdmin, modType, modEventId, modSubStatus]);
 
   useEffect(() => {
     let active = true;
@@ -554,8 +618,18 @@ const AdminEventsPage: React.FC = () => {
           const res = await adminApiService.listCoupons();
           if (active) setCoupons(res.coupons || []);
         } else if (tab === 'moderation') {
-          const res = await adminApiService.listModeration(modType, modEventId);
-          if (active) setModItems(res.items || []);
+          const res = await adminApiService.listModeration(
+            modType,
+            modEventId,
+            50,
+            modType === 'submissions' ? modSubStatus : undefined
+          );
+          if (active) {
+            setModItems(res.items || []);
+            setModHasMore(Boolean(res.hasMore));
+            setModNextCursor(res.nextCursor ?? null);
+            setModTruncated(Boolean(res.truncated));
+          }
         } else if (tab === 'audit' && isAdmin) {
           const res = await adminApiService.listAuditLogs();
           if (active) setAuditLogs(res.logs || []);
@@ -568,7 +642,7 @@ const AdminEventsPage: React.FC = () => {
     return () => {
       active = false;
     };
-  }, [tab, isAdmin, modType, modEventId]);
+  }, [tab, isAdmin, modType, modEventId, modSubStatus]);
 
   const handleCreateEvent = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -738,19 +812,159 @@ const AdminEventsPage: React.FC = () => {
     }
   };
 
+  const loadSubmissionAudit = async (submissionId: string, cursor?: string | null) => {
+    if (!isAdmin) return;
+    setSubAuditLoading(true);
+    try {
+      const res = await adminApiService.listAuditLogs({
+        limit: 25,
+        targetType: 'submission',
+        targetId: submissionId,
+        cursor: cursor || undefined,
+      });
+      const fetched = res.logs || [];
+      setSubAuditLogs((prev) => (cursor ? [...prev, ...fetched] : fetched));
+      setSubAuditHasMore(Boolean(res.hasMore));
+      setSubAuditNextCursor(res.nextCursor ?? null);
+    } catch {
+      if (!cursor) {
+        setSubAuditLogs([]);
+        setSubAuditHasMore(false);
+        setSubAuditNextCursor(null);
+      }
+    } finally {
+      setSubAuditLoading(false);
+    }
+  };
+
+  const handleLoadMoreModeration = async () => {
+    if (!modHasMore || !modNextCursor) return;
+    setLoading(true);
+    setError('');
+    try {
+      const res = await adminApiService.listModeration(
+        modType,
+        modEventId,
+        50,
+        modType === 'submissions' ? modSubStatus : undefined,
+        modNextCursor
+      );
+      setModItems((prev) => {
+        const seen = new Set(prev.map((i) => String(i.id || i.submissionId || i.teamId || '')));
+        const next = (res.items || []).filter(
+          (i) => !seen.has(String(i.id || i.submissionId || i.teamId || ''))
+        );
+        return [...prev, ...next];
+      });
+      setModHasMore(Boolean(res.hasMore));
+      setModNextCursor(res.nextCursor ?? null);
+      setModTruncated(Boolean(res.truncated));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to load more records.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleOpenSubmission = (item: Record<string, unknown>) => {
+    const id = String(item.id || item.submissionId || '');
+    setSelectedSub(item);
+    setModNote('');
+    setSubAuditLogs([]);
+    setSubAuditHasMore(false);
+    setSubAuditNextCursor(null);
+    void loadSubmissionAudit(id);
+  };
+
+  const handleRequestReopen = (item: Record<string, unknown>, note?: string) => {
+    const id = String(item.id || item.submissionId || '');
+    const title = String(item.title || 'Untitled Submission');
+    setConfirmReopenTarget({ id, title, note: note?.trim() || undefined });
+  };
+
   const handleModerate = async (
-    action: 'lockTeam' | 'unlockTeam' | 'flagSubmission' | 'unflagSubmission' | 'cancelRegistration',
-    targetId: string
+    action: ModerationAction,
+    targetId: string,
+    note?: string
   ) => {
     setError('');
     setNotice('');
     try {
-      await adminApiService.moderate({ action, targetId });
-      setNotice(`Moderation action "${action}" applied to "${targetId}".`);
-      await loadActiveTab();
+      const res = await adminApiService.moderate({
+        action,
+        targetId,
+        note: note?.trim() || undefined,
+      });
+      setConfirmReopenTarget(null);
+      setModNote('');
+
+      // Immediately sync open modal from the authoritative server response,
+      // even if the active table filter now excludes the updated record.
+      if (res.submission && selectedSub && String(selectedSub.id || selectedSub.submissionId || '') === targetId) {
+        setSelectedSub(res.submission);
+      }
+
+      const listRes = await adminApiService.listModeration(
+        modType,
+        modEventId,
+        50,
+        modType === 'submissions' ? modSubStatus : undefined
+      );
+      setModItems(listRes.items || []);
+      setModHasMore(Boolean(listRes.hasMore));
+      setModNextCursor(listRes.nextCursor ?? null);
+      setModTruncated(Boolean(listRes.truncated));
+
+      const stillVisible = (listRes.items || []).some(
+        (item) => String(item.id || item.submissionId || '') === targetId
+      );
+      const filterNote =
+        modType === 'submissions' && modSubStatus !== 'all' && !stillVisible
+          ? ' (No longer matches the active status filter.)'
+          : '';
+      setNotice(`Moderation action "${action}" applied to "${targetId}".${filterNote}`);
+
+      if (selectedSub && String(selectedSub.id || selectedSub.submissionId || '') === targetId) {
+        void loadSubmissionAudit(targetId);
+      }
     } catch (err) {
+      setConfirmReopenTarget(null);
       setError(err instanceof Error ? err.message : 'Moderation action failed.');
     }
+  };
+
+  const renderSubmissionBadges = (item: Record<string, unknown>) => {
+    const effStatus = item.submissionStatus === 'draft' ? 'draft' : 'final';
+    const isLocked = item.locked === true;
+    const isReopened = effStatus === 'draft' && item.reopened === true;
+    const isFlagged = item.flagged === true;
+    return (
+      <div className="flex flex-wrap items-center gap-1.5">
+        {isLocked && (
+          <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-full bg-red-100 text-red-700">
+            <Lock size={10} /> Locked
+          </span>
+        )}
+        {effStatus === 'final' ? (
+          <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-full bg-green-100 text-green-700">
+            <CheckCircle2 size={10} /> Final Submitted
+          </span>
+        ) : isReopened ? (
+          <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800">
+            <RotateCcw size={10} /> Reopened
+          </span>
+        ) : (
+          <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-full bg-blue-100 text-blue-700">
+            Draft
+          </span>
+        )}
+        {isFlagged && (
+          <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-full bg-orange-100 text-orange-700">
+            <Flag size={10} /> Flagged
+          </span>
+        )}
+      </div>
+    );
   };
 
   const tabs: { id: AdminTab; label: string; icon: React.ReactNode; adminOnly?: boolean }[] = [
@@ -1215,13 +1429,29 @@ const AdminEventsPage: React.FC = () => {
           <div className="flex flex-wrap gap-3 items-center">
             <select
               value={modType}
-              onChange={(e) => setModType(e.target.value as ModerationType)}
+              onChange={(e) => {
+                setModType(e.target.value as ModerationType);
+                setSelectedSub(null);
+              }}
               className="px-3 py-2 bg-white border border-gray-300 rounded-lg text-sm"
             >
               <option value="teams">Teams</option>
               <option value="submissions">Submissions</option>
               <option value="registrations">Registrations</option>
             </select>
+            {modType === 'submissions' && (
+              <select
+                value={modSubStatus}
+                onChange={(e) => setModSubStatus(e.target.value as SubmissionStatusFilter)}
+                className="px-3 py-2 bg-white border border-gray-300 rounded-lg text-sm"
+              >
+                <option value="all">All Statuses</option>
+                <option value="draft">Draft</option>
+                <option value="final">Final Submitted</option>
+                <option value="reopened">Reopened</option>
+                <option value="locked">Locked</option>
+              </select>
+            )}
             <input
               value={modEventId}
               onChange={(e) => setModEventId(e.target.value)}
@@ -1238,13 +1468,14 @@ const AdminEventsPage: React.FC = () => {
                   <th className="px-4 py-3">Event</th>
                   <th className="px-4 py-3">Label</th>
                   <th className="px-4 py-3">State</th>
+                  {modType === 'submissions' && <th className="px-4 py-3">Timestamps</th>}
                   <th className="px-4 py-3">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100">
                 {modItems.length === 0 ? (
                   <tr>
-                    <td colSpan={5} className="px-4 py-8 text-center text-gray-500">
+                    <td colSpan={modType === 'submissions' ? 6 : 5} className="px-4 py-8 text-center text-gray-500">
                       No {modType} records found.
                     </td>
                   </tr>
@@ -1253,53 +1484,123 @@ const AdminEventsPage: React.FC = () => {
                     const id = String(item.id || item.teamId || item.submissionId || '');
                     const status = String(item.status || (item.flagged ? 'flagged' : 'ok'));
                     const label = String(item.teamName || item.title || item.fullName || item.email || id);
+                    const effSubStatus = item.submissionStatus === 'draft' ? 'draft' : 'final';
+                    const isSubLocked = item.locked === true;
                     return (
                       <tr key={id} className="hover:bg-gray-50">
                         <td className="px-4 py-3 font-mono text-xs">{id}</td>
                         <td className="px-4 py-3 text-xs">{String(item.eventId || '')}</td>
-                        <td className="px-4 py-3 font-medium text-gray-900">{label}</td>
-                        <td className="px-4 py-3 capitalize">{status}</td>
-                        <td className="px-4 py-3 flex flex-wrap gap-2">
-                          {modType === 'teams' && (
-                            <>
-                              {item.status !== 'locked' && item.status !== 'submitted' && (
-                                <button
-                                  type="button"
-                                  onClick={() => void handleModerate('lockTeam', id)}
-                                  className="inline-flex items-center gap-1 text-xs font-semibold text-amber-700 hover:underline"
-                                >
-                                  <Lock size={12} /> Lock
-                                </button>
-                              )}
-                              {item.status === 'locked' && (
-                                <button
-                                  type="button"
-                                  onClick={() => void handleModerate('unlockTeam', id)}
-                                  className="inline-flex items-center gap-1 text-xs font-semibold text-blue-600 hover:underline"
-                                >
-                                  <Unlock size={12} /> Unlock
-                                </button>
-                              )}
-                            </>
-                          )}
+                        <td className="px-4 py-3 font-medium text-gray-900">
+                          <div>{modType === 'submissions' ? String(item.title || 'Untitled Draft') : label}</div>
                           {modType === 'submissions' && (
-                            <button
-                              type="button"
-                              onClick={() => void handleModerate(item.flagged ? 'unflagSubmission' : 'flagSubmission', id)}
-                              className="inline-flex items-center gap-1 text-xs font-semibold text-red-600 hover:underline"
-                            >
-                              <Flag size={12} /> {item.flagged ? 'Unflag' : 'Flag'}
-                            </button>
+                            <div className="text-xs text-gray-500 font-normal">
+                              {String(item.teamName || item.teamId || '')} ·{' '}
+                              {item.isPublic === true ? 'Public opt-in' : 'Private'}
+                            </div>
                           )}
-                          {modType === 'registrations' && isAdmin && item.status !== 'cancelled' && (
-                            <button
-                              type="button"
-                              onClick={() => void handleModerate('cancelRegistration', id)}
-                              className="inline-flex items-center gap-1 text-xs font-semibold text-red-600 hover:underline"
-                            >
-                              <XCircle size={12} /> Cancel
-                            </button>
-                          )}
+                        </td>
+                        <td className="px-4 py-3 capitalize">
+                          {modType === 'submissions' ? renderSubmissionBadges(item) : status}
+                        </td>
+                        {modType === 'submissions' && (
+                          <td className="px-4 py-3 text-xs text-gray-500 whitespace-nowrap space-y-0.5">
+                            <div>
+                              Updated:{' '}
+                              {typeof item.updatedAt === 'string'
+                                ? new Date(item.updatedAt).toLocaleString('en-IN')
+                                : '—'}
+                            </div>
+                            {typeof item.finalizedAt === 'string' && (
+                              <div className="text-green-700">
+                                Final: {new Date(item.finalizedAt).toLocaleString('en-IN')}
+                              </div>
+                            )}
+                          </td>
+                        )}
+                        <td className="px-4 py-3">
+                          <div className="flex flex-wrap gap-2.5 items-center">
+                            {modType === 'teams' && (
+                              <>
+                                {item.status !== 'locked' && item.status !== 'submitted' && (
+                                  <button
+                                    type="button"
+                                    onClick={() => void handleModerate('lockTeam', id)}
+                                    className="inline-flex items-center gap-1 text-xs font-semibold text-amber-700 hover:underline"
+                                  >
+                                    <Lock size={12} /> Lock
+                                  </button>
+                                )}
+                                {item.status === 'locked' && (
+                                  <button
+                                    type="button"
+                                    onClick={() => void handleModerate('unlockTeam', id)}
+                                    className="inline-flex items-center gap-1 text-xs font-semibold text-blue-600 hover:underline"
+                                  >
+                                    <Unlock size={12} /> Unlock
+                                  </button>
+                                )}
+                              </>
+                            )}
+                            {modType === 'submissions' && (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => handleOpenSubmission(item)}
+                                  className="inline-flex items-center gap-1 text-xs font-semibold text-gray-700 hover:text-blue-600"
+                                >
+                                  <Eye size={12} /> Details
+                                </button>
+                                {isAdmin && (
+                                  <>
+                                    {!isSubLocked ? (
+                                      <button
+                                        type="button"
+                                        onClick={() => void handleModerate('lockSubmission', id)}
+                                        className="inline-flex items-center gap-1 text-xs font-semibold text-red-700 hover:underline"
+                                      >
+                                        <Lock size={12} /> Lock
+                                      </button>
+                                    ) : (
+                                      <button
+                                        type="button"
+                                        onClick={() => void handleModerate('unlockSubmission', id)}
+                                        className="inline-flex items-center gap-1 text-xs font-semibold text-blue-600 hover:underline"
+                                      >
+                                        <Unlock size={12} /> Unlock
+                                      </button>
+                                    )}
+                                    {effSubStatus === 'final' && (
+                                      <button
+                                        type="button"
+                                        disabled={isSubLocked}
+                                        title={isSubLocked ? 'Unlock submission first before reopening' : 'Reopen submission for corrections'}
+                                        onClick={() => handleRequestReopen(item)}
+                                        className="inline-flex items-center gap-1 text-xs font-semibold text-amber-700 hover:underline disabled:opacity-40 disabled:cursor-not-allowed disabled:no-underline"
+                                      >
+                                        <RotateCcw size={12} /> Reopen
+                                      </button>
+                                    )}
+                                  </>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => void handleModerate(item.flagged ? 'unflagSubmission' : 'flagSubmission', id)}
+                                  className="inline-flex items-center gap-1 text-xs font-semibold text-orange-600 hover:underline"
+                                >
+                                  <Flag size={12} /> {item.flagged ? 'Unflag' : 'Flag'}
+                                </button>
+                              </>
+                            )}
+                            {modType === 'registrations' && isAdmin && item.status !== 'cancelled' && (
+                              <button
+                                type="button"
+                                onClick={() => void handleModerate('cancelRegistration', id)}
+                                className="inline-flex items-center gap-1 text-xs font-semibold text-red-600 hover:underline"
+                              >
+                                <XCircle size={12} /> Cancel
+                              </button>
+                            )}
+                          </div>
                         </td>
                       </tr>
                     );
@@ -1308,6 +1609,291 @@ const AdminEventsPage: React.FC = () => {
               </tbody>
             </table>
           </div>
+
+          {modType === 'submissions' && (modHasMore || modTruncated) && (
+            <div className="flex items-center justify-between gap-3 flex-wrap text-xs text-gray-600 bg-white border border-gray-200 rounded-xl px-4 py-2.5">
+              <span>
+                {modTruncated
+                  ? 'Scan limit reached for this page; load more to continue checking older submissions.'
+                  : 'More matching submissions are available.'}
+              </span>
+              {modHasMore && (
+                <button
+                  type="button"
+                  disabled={loading}
+                  onClick={() => void handleLoadMoreModeration()}
+                  className="px-3 py-1.5 rounded-lg bg-blue-600 text-white font-semibold hover:bg-blue-700 disabled:opacity-50"
+                >
+                  Load More
+                </button>
+              )}
+            </div>
+          )}
+
+          {/* Submission Detail & Audit Drawer/Modal */}
+          {modType === 'submissions' && selectedSub && (
+            <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+              <div className="bg-white rounded-2xl border border-gray-200 shadow-xl max-w-2xl w-full max-h-[90vh] overflow-y-auto p-6 space-y-5">
+                <div className="flex items-start justify-between gap-4 border-b border-gray-100 pb-4">
+                  <div className="space-y-1.5 min-w-0">
+                    <h2 className="text-lg font-bold text-gray-900">
+                      {String(selectedSub.title || 'Untitled Draft')}
+                    </h2>
+                    <p className="text-xs text-gray-500 font-mono break-all">
+                      {String(selectedSub.id || selectedSub.submissionId || '')}
+                    </p>
+                    {renderSubmissionBadges(selectedSub)}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedSub(null)}
+                    className="p-1.5 rounded-lg text-gray-500 hover:bg-gray-100"
+                    aria-label="Close submission details"
+                  >
+                    <X size={18} />
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs bg-gray-50 p-4 rounded-xl border border-gray-200">
+                  <div><span className="font-semibold text-gray-600">Team:</span> {String(selectedSub.teamName || selectedSub.teamId || '—')}</div>
+                  <div><span className="font-semibold text-gray-600">Track:</span> {String(selectedSub.track || '—')}</div>
+                  <div><span className="font-semibold text-gray-600">Visibility:</span> {selectedSub.isPublic === true ? 'Public opt-in (Stage 2C)' : 'Private (default)'}</div>
+                  <div><span className="font-semibold text-gray-600">Event ID:</span> <span className="font-mono">{String(selectedSub.eventId || '—')}</span></div>
+                  <div><span className="font-semibold text-gray-600">Created:</span> {typeof selectedSub.submittedAt === 'string' ? new Date(selectedSub.submittedAt).toLocaleString('en-IN') : '—'}</div>
+                  <div><span className="font-semibold text-gray-600">Updated:</span> {typeof selectedSub.updatedAt === 'string' ? new Date(selectedSub.updatedAt).toLocaleString('en-IN') : '—'}</div>
+                  <div><span className="font-semibold text-gray-600">Finalized:</span> {typeof selectedSub.finalizedAt === 'string' ? new Date(selectedSub.finalizedAt).toLocaleString('en-IN') : '—'}</div>
+                  <div><span className="font-semibold text-gray-600">Locked At:</span> {typeof selectedSub.lockedAt === 'string' ? new Date(selectedSub.lockedAt).toLocaleString('en-IN') : '—'}</div>
+                  <div><span className="font-semibold text-gray-600">Reopened At:</span> {typeof selectedSub.reopenedAt === 'string' ? new Date(selectedSub.reopenedAt).toLocaleString('en-IN') : '—'}</div>
+                  {typeof selectedSub.moderationNote === 'string' && selectedSub.moderationNote && (
+                    <div className="sm:col-span-2"><span className="font-semibold text-gray-600">Moderation / Flag Note:</span> {selectedSub.moderationNote}</div>
+                  )}
+                  {typeof selectedSub.lockNote === 'string' && selectedSub.lockNote && (
+                    <div className="sm:col-span-2"><span className="font-semibold text-gray-600">Lock Note:</span> {selectedSub.lockNote}</div>
+                  )}
+                  {typeof selectedSub.unlockNote === 'string' && selectedSub.unlockNote && (
+                    <div className="sm:col-span-2"><span className="font-semibold text-gray-600">Unlock Note:</span> {selectedSub.unlockNote}</div>
+                  )}
+                  {typeof selectedSub.reopenNote === 'string' && selectedSub.reopenNote && (
+                    <div className="sm:col-span-2"><span className="font-semibold text-gray-600">Reopen Note:</span> {selectedSub.reopenNote}</div>
+                  )}
+                </div>
+
+                <div className="space-y-2">
+                  <p className="text-xs font-bold uppercase text-gray-500">Tagline</p>
+                  <p className="text-sm text-gray-800">{String(selectedSub.tagline || '—')}</p>
+                  <p className="text-xs font-bold uppercase text-gray-500 pt-2">Description</p>
+                  <p className="text-sm text-gray-700 whitespace-pre-line">{String(selectedSub.description || '—')}</p>
+                </div>
+
+                <div className="flex flex-wrap gap-3 text-xs">
+                  {(['repoUrl', 'demoUrl', 'videoUrl', 'deckUrl'] as const).map((field) => {
+                    const url = typeof selectedSub[field] === 'string' ? selectedSub[field] : '';
+                    if (!url) return null;
+                    const labelMap = {
+                      repoUrl: 'Repository',
+                      demoUrl: 'Live Demo',
+                      videoUrl: 'Demo Video',
+                      deckUrl: 'Pitch Deck',
+                    };
+                    if (!isSafeHttpsUrl(url)) {
+                      return (
+                        <span
+                          key={field}
+                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-red-200 bg-red-50 text-red-700 font-semibold"
+                        >
+                          {labelMap[field]}: blocked invalid URL scheme
+                        </span>
+                      );
+                    }
+                    return (
+                      <a
+                        key={field}
+                        href={url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-blue-200 bg-blue-50 text-blue-700 font-semibold hover:underline"
+                      >
+                        {labelMap[field]} <ExternalLink size={12} />
+                      </a>
+                    );
+                  })}
+                </div>
+
+                <div className="space-y-3 border-t border-gray-100 pt-4">
+                  <label className="block text-xs font-semibold text-gray-600">
+                    Optional Reason / Note (recorded in audit log)
+                  </label>
+                  <input
+                    value={modNote}
+                    onChange={(e) => setModNote(e.target.value)}
+                    maxLength={300}
+                    placeholder="e.g. Verified integrity / Reopened for README update"
+                    className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm"
+                  />
+                  <div className="flex flex-wrap gap-2">
+                    {(() => {
+                      const selId = String(selectedSub.id || selectedSub.submissionId || '');
+                      const effStatus = selectedSub.submissionStatus === 'draft' ? 'draft' : 'final';
+                      const locked = selectedSub.locked === true;
+                      return (
+                        <>
+                          {isAdmin && !locked && (
+                            <button
+                              type="button"
+                              onClick={() => void handleModerate('lockSubmission', selId, modNote)}
+                              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold bg-red-600 text-white hover:bg-red-700"
+                            >
+                              <Lock size={13} /> Lock Submission
+                            </button>
+                          )}
+                          {isAdmin && locked && (
+                            <button
+                              type="button"
+                              onClick={() => void handleModerate('unlockSubmission', selId, modNote)}
+                              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold bg-blue-600 text-white hover:bg-blue-700"
+                            >
+                              <Unlock size={13} /> Unlock Submission
+                            </button>
+                          )}
+                          {isAdmin && effStatus === 'final' && (
+                            <button
+                              type="button"
+                              disabled={locked}
+                              title={locked ? 'Unlock submission first before reopening' : 'Reopen submission for corrections'}
+                              onClick={() => handleRequestReopen(selectedSub, modNote)}
+                              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold bg-amber-600 text-white hover:bg-amber-700 disabled:opacity-40 disabled:cursor-not-allowed"
+                            >
+                              <RotateCcw size={13} /> Reopen for Corrections
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => void handleModerate(selectedSub.flagged ? 'unflagSubmission' : 'flagSubmission', selId, modNote)}
+                            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold bg-white border border-orange-300 text-orange-700 hover:bg-orange-50"
+                          >
+                            <Flag size={13} /> {selectedSub.flagged ? 'Unflag' : 'Flag'}
+                          </button>
+                        </>
+                      );
+                    })()}
+                  </div>
+                </div>
+
+                {isAdmin && (
+                  <div className="space-y-2 border-t border-gray-100 pt-4">
+                    <h3 className="text-xs font-bold uppercase tracking-wider text-gray-500">
+                      Submission Audit History
+                    </h3>
+                    {subAuditLoading ? (
+                      <p className="text-xs text-gray-400">Loading audit trail...</p>
+                    ) : subAuditLogs.length === 0 ? (
+                      <p className="text-xs text-gray-400">No admin actions recorded for this submission yet.</p>
+                    ) : (
+                      <div className="space-y-2">
+                        {subAuditLogs.map((log) => (
+                          <div key={log.id} className="text-xs p-2.5 rounded-lg bg-gray-50 border border-gray-200 space-y-0.5">
+                            <div className="flex justify-between gap-2 flex-wrap">
+                              <span className="font-mono font-semibold text-gray-800">{log.action}</span>
+                              <span className="text-gray-400">{new Date(log.createdAtIso).toLocaleString('en-IN')}</span>
+                            </div>
+                            <div className="text-gray-600">{log.summary}</div>
+                            <div className="text-gray-500">
+                              By: {log.actorEmail || log.actorUid}
+                              {log.metadata?.previousStatus !== undefined && log.metadata?.updatedStatus !== undefined && (
+                                <span className="ml-2 font-mono">
+                                  [{String(log.metadata.previousStatus)} → {String(log.metadata.updatedStatus)}]
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        ))}
+                        {subAuditHasMore && subAuditNextCursor && (
+                          <button
+                            type="button"
+                            disabled={subAuditLoading}
+                            onClick={() =>
+                              void loadSubmissionAudit(
+                                String(selectedSub.id || selectedSub.submissionId || ''),
+                                subAuditNextCursor
+                              )
+                            }
+                            className="w-full py-2 text-xs font-semibold text-blue-600 bg-blue-50 border border-blue-200 rounded-lg hover:bg-blue-100 disabled:opacity-50"
+                          >
+                            {subAuditLoading ? 'Loading older history...' : 'Load Older History'}
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* Reopen Confirmation Dialog */}
+          {confirmReopenTarget && (
+            <div
+              className="fixed inset-0 z-[60] bg-black/50 flex items-center justify-center p-4"
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="confirm-reopen-title"
+            >
+              <div className="bg-white rounded-2xl border border-gray-200 shadow-xl max-w-md w-full p-6 space-y-4">
+                <h3 id="confirm-reopen-title" className="text-lg font-bold text-gray-900">
+                  Confirm Reopen Submission
+                </h3>
+                <p className="text-xs text-gray-600">
+                  Reopening transitions this finalized submission back to <strong>Draft</strong> so
+                  the team leader can make corrections and re-finalize, subject to the event&apos;s
+                  submission deadline.
+                </p>
+                <div className="rounded-xl bg-amber-50 border border-amber-200 p-3 text-xs space-y-1">
+                  <p className="text-gray-900">
+                    <strong>Submission:</strong> {confirmReopenTarget.title}
+                  </p>
+                  <p className="text-gray-600 font-mono break-all">{confirmReopenTarget.id}</p>
+                </div>
+                <div className="space-y-1">
+                  <label className="block text-xs font-semibold text-gray-600">
+                    Optional Reason (recorded in audit log)
+                  </label>
+                  <input
+                    value={confirmReopenTarget.note || ''}
+                    onChange={(e) =>
+                      setConfirmReopenTarget((prev) =>
+                        prev ? { ...prev, note: e.target.value } : null
+                      )
+                    }
+                    maxLength={300}
+                    placeholder="e.g. Allow README / demo URL correction"
+                    className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm"
+                  />
+                </div>
+                <div className="flex flex-wrap justify-end gap-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setConfirmReopenTarget(null)}
+                    className="px-3.5 py-2 rounded-lg border border-gray-300 text-xs font-semibold text-gray-700 hover:bg-gray-50"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void handleModerate(
+                        'reopenSubmission',
+                        confirmReopenTarget.id,
+                        confirmReopenTarget.note
+                      )
+                    }
+                    className="px-3.5 py-2 rounded-lg bg-amber-600 text-white text-xs font-semibold hover:bg-amber-700"
+                  >
+                    Confirm Reopen
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
         </div>
       )}
 
@@ -1341,7 +1927,14 @@ const AdminEventsPage: React.FC = () => {
                       <span className="ml-1 uppercase text-gray-400">({log.actorRole})</span>
                     </td>
                     <td className="px-4 py-3 font-mono text-xs">{log.action}</td>
-                    <td className="px-4 py-3 text-xs text-gray-700">{log.summary}</td>
+                    <td className="px-4 py-3 text-xs text-gray-700">
+                      <div>{log.summary}</div>
+                      {log.metadata?.previousStatus !== undefined && log.metadata?.updatedStatus !== undefined && (
+                        <div className="text-[11px] font-mono text-gray-500 mt-0.5">
+                          Target: {log.targetId} · [{String(log.metadata.previousStatus)} → {String(log.metadata.updatedStatus)}]
+                        </div>
+                      )}
+                    </td>
                   </tr>
                 ))
               )}

@@ -1,6 +1,7 @@
 // POST /api/hackathons/submit
-// Leader-only hackathon project submission with strict `https://` URL validation,
-// minimum team size check, and deadline enforcement inside an atomic Firestore transaction.
+// Leader-only hackathon project submission (Draft & Final workflow) with strict `https://` URL validation,
+// minimum team size check on finalization, server-side deadline enforcement, admin lock & finalization guards,
+// and opt-in public visibility flag (default false; no public exposure in Stage 2A).
 
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { FieldValue } from 'firebase-admin/firestore';
@@ -22,9 +23,37 @@ import {
   validateHttpsUrl,
 } from '../../_lib/validation.js';
 
+type SubmissionStatus = 'draft' | 'final';
+
 type SubmitOutcome =
   | { kind: 'ok'; submission: Record<string, unknown> }
   | { kind: 'error'; status: number; code: string; message: string };
+
+/**
+ * Strip internal moderation/admin fields before returning a submission record to students.
+ */
+function sanitizeSubmissionForStudent(raw: Record<string, unknown>): Record<string, unknown> {
+  const safe = { ...raw };
+  delete safe.moderationNote;
+  delete safe.flagNote;
+  delete safe.lockNote;
+  delete safe.unlockNote;
+  delete safe.moderatedBy;
+  delete safe.lockedBy;
+  delete safe.reopenedBy;
+  delete safe.reopenNote;
+  delete safe.createdAtServer;
+  delete safe.updatedAtServer;
+  delete safe.finalizedAtServer;
+  delete safe.lockedAtServer;
+  delete safe.reopenedAtServer;
+  return safe;
+}
+
+function resolveExistingStatus(existing: Record<string, unknown> | null): SubmissionStatus | null {
+  if (!existing) return null;
+  return existing.submissionStatus === 'draft' ? 'draft' : 'final';
+}
 
 const submitProjectHandler = requireAuth(async (req, res, user) => {
   const body = readJsonBody<Record<string, unknown>>(req);
@@ -38,26 +67,60 @@ const submitProjectHandler = requireAuth(async (req, res, user) => {
     return;
   }
 
+  // Default ONLY genuinely omitted status (undefined/null) to 'final' so legacy clients stay strict.
+  let targetStatus: SubmissionStatus;
+  if (body.submissionStatus === undefined || body.submissionStatus === null) {
+    targetStatus = 'final';
+  } else if (typeof body.submissionStatus !== 'string') {
+    sendError(
+      res,
+      400,
+      'INVALID_SUBMISSION_STATUS',
+      'submissionStatus must be either "draft" or "final".'
+    );
+    return;
+  } else {
+    const normalizedStatus = body.submissionStatus.trim().toLowerCase();
+    if (normalizedStatus !== 'draft' && normalizedStatus !== 'final') {
+      sendError(
+        res,
+        400,
+        'INVALID_SUBMISSION_STATUS',
+        'submissionStatus must be either "draft" or "final".'
+      );
+      return;
+    }
+    targetStatus = normalizedStatus;
+  }
+  const isDraft = targetStatus === 'draft';
+
+  if (body.isPublic !== undefined && typeof body.isPublic !== 'boolean') {
+    sendError(res, 400, 'INVALID_VISIBILITY', 'isPublic must be a boolean value.');
+    return;
+  }
+
   const teamId = body.teamId.trim();
   const title = cleanText(body.title, 100);
   const tagline = cleanText(body.tagline, 180);
   const description = cleanMultilineText(body.description, 3000);
   const track = cleanText(body.track, 80);
 
-  if (title.length < 3) {
-    sendError(res, 400, 'INVALID_TITLE', 'Project title must be at least 3 characters.');
-    return;
-  }
-  if (tagline.length < 5) {
-    sendError(res, 400, 'INVALID_TAGLINE', 'Project tagline must be at least 5 characters.');
-    return;
-  }
-  if (description.length < 20) {
-    sendError(res, 400, 'INVALID_DESCRIPTION', 'Project description must be at least 20 characters.');
-    return;
+  if (!isDraft) {
+    if (title.length < 3) {
+      sendError(res, 400, 'INVALID_TITLE', 'Project title must be at least 3 characters.');
+      return;
+    }
+    if (tagline.length < 5) {
+      sendError(res, 400, 'INVALID_TAGLINE', 'Project tagline must be at least 5 characters.');
+      return;
+    }
+    if (description.length < 20) {
+      sendError(res, 400, 'INVALID_DESCRIPTION', 'Project description must be at least 20 characters.');
+      return;
+    }
   }
 
-  const repoCheck = validateHttpsUrl(body.repoUrl, { required: true });
+  const repoCheck = validateHttpsUrl(body.repoUrl, { required: !isDraft });
   if (!repoCheck.ok) {
     sendError(res, 400, 'INVALID_REPO_URL', `Repository URL invalid: ${repoCheck.reason}`);
     return;
@@ -106,7 +169,7 @@ const submitProjectHandler = requireAuth(async (req, res, user) => {
       const submissionId = `${eventId}_${teamId}`;
       const inviteCode = String(team.inviteCode || '');
 
-      // Read phase 2: still strictly before any writes
+      // Read phase 2: strictly before any writes
       const eventRef = db.collection('events').doc(eventId);
       const submissionRef = db.collection('submissions').doc(submissionId);
       const inviteRef = inviteCode ? db.collection('teamInvites').doc(inviteCode) : null;
@@ -136,6 +199,30 @@ const submitProjectHandler = requireAuth(async (req, res, user) => {
         };
       }
 
+      const existingSub = submissionSnap.exists
+        ? (submissionSnap.data() as Record<string, unknown>)
+        : null;
+
+      // Authoritative state guards: admin lock & finalization lock cannot be bypassed via API.
+      if (existingSub?.locked === true) {
+        return {
+          kind: 'error',
+          status: 409,
+          code: 'SUBMISSION_LOCKED',
+          message: 'This submission has been locked by an administrator and cannot be modified.',
+        };
+      }
+
+      const existingStatus = resolveExistingStatus(existingSub);
+      if (existingStatus === 'final') {
+        return {
+          kind: 'error',
+          status: 409,
+          code: 'SUBMISSION_FINALIZED',
+          message: 'This submission has already been finalized and cannot be edited.',
+        };
+      }
+
       const cfg =
         eventData.hackathonConfig && typeof eventData.hackathonConfig === 'object'
           ? (eventData.hackathonConfig as Record<string, unknown>)
@@ -151,12 +238,12 @@ const submitProjectHandler = requireAuth(async (req, res, user) => {
 
       const { minSize, themes } = resolveTeamSizeLimits(eventData);
       const memberUids = Array.isArray(team.memberUids) ? (team.memberUids as string[]) : [];
-      if (memberUids.length < minSize) {
+      if (!isDraft && memberUids.length < minSize) {
         return {
           kind: 'error',
           status: 400,
           code: 'TEAM_TOO_SMALL',
-          message: `Your team needs at least ${minSize} member(s) to submit.`,
+          message: `Your team needs at least ${minSize} member(s) to finalize your submission.`,
         };
       }
 
@@ -170,12 +257,14 @@ const submitProjectHandler = requireAuth(async (req, res, user) => {
         };
       }
 
-      const nowIso = new Date().toISOString();
-      const existingSub = submissionSnap.exists
-        ? (submissionSnap.data() as Record<string, unknown>)
-        : null;
+      const resolvedIsPublic =
+        body.isPublic !== undefined
+          ? body.isPublic === true
+          : existingSub?.isPublic === true;
 
-      const submissionDoc = {
+      const nowIso = new Date().toISOString();
+
+      const submissionDoc: Record<string, unknown> = {
         submissionId,
         eventId,
         teamId,
@@ -190,6 +279,12 @@ const submitProjectHandler = requireAuth(async (req, res, user) => {
         demoUrl: demoCheck.url,
         videoUrl: videoCheck.url,
         deckUrl: deckCheck.url,
+        submissionStatus: targetStatus,
+        isPublic: resolvedIsPublic,
+        locked: existingSub?.locked === true,
+        reopened: isDraft ? existingSub?.reopened === true : false,
+        reopenedAt: typeof existingSub?.reopenedAt === 'string' ? existingSub.reopenedAt : null,
+        finalizedAt: isDraft ? null : nowIso,
         submittedAt:
           existingSub && typeof existingSub.submittedAt === 'string'
             ? existingSub.submittedAt
@@ -202,28 +297,38 @@ const submitProjectHandler = requireAuth(async (req, res, user) => {
         submissionRef,
         {
           ...submissionDoc,
+          finalizedAtServer: isDraft ? null : FieldValue.serverTimestamp(),
           updatedAtServer: FieldValue.serverTimestamp(),
           ...(existingSub ? {} : { createdAtServer: FieldValue.serverTimestamp() }),
         },
         { merge: true }
       );
 
-      tx.update(teamRef, {
-        status: 'submitted',
-        submissionId,
-        track: resolvedTrack,
-        updatedAt: nowIso,
-        updatedAtServer: FieldValue.serverTimestamp(),
-      });
-
-      if (inviteRef && inviteSnap?.exists) {
-        tx.update(inviteRef, {
-          active: false,
-          updatedAt: FieldValue.serverTimestamp(),
+      if (isDraft) {
+        tx.update(teamRef, {
+          submissionId,
+          track: resolvedTrack,
+          updatedAt: nowIso,
+          updatedAtServer: FieldValue.serverTimestamp(),
         });
+      } else {
+        tx.update(teamRef, {
+          status: 'submitted',
+          submissionId,
+          track: resolvedTrack,
+          updatedAt: nowIso,
+          updatedAtServer: FieldValue.serverTimestamp(),
+        });
+
+        if (inviteRef && inviteSnap?.exists) {
+          tx.update(inviteRef, {
+            active: false,
+            updatedAt: FieldValue.serverTimestamp(),
+          });
+        }
       }
 
-      return { kind: 'ok', submission: submissionDoc };
+      return { kind: 'ok', submission: sanitizeSubmissionForStudent(submissionDoc) };
     });
 
     if (outcome.kind === 'error') {
@@ -247,6 +352,7 @@ const submitProjectHandler = requireAuth(async (req, res, user) => {
 
 export default async function handler(req: VercelRequest, res: VercelResponse): Promise<void> {
   applySecurityHeaders(res);
+  res.setHeader('Cache-Control', 'no-store');
 
   if (handleCors(req, res, ['POST'])) {
     return;

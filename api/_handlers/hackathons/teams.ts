@@ -19,6 +19,24 @@ function getQueryParam(req: VercelRequest, name: string): string {
   return typeof raw === 'string' ? raw.trim() : '';
 }
 
+function sanitizeSubmissionForStudent(raw: Record<string, unknown>): Record<string, unknown> {
+  const safe = { ...raw };
+  delete safe.moderationNote;
+  delete safe.flagNote;
+  delete safe.lockNote;
+  delete safe.unlockNote;
+  delete safe.moderatedBy;
+  delete safe.lockedBy;
+  delete safe.reopenedBy;
+  delete safe.reopenNote;
+  delete safe.createdAtServer;
+  delete safe.updatedAtServer;
+  delete safe.finalizedAtServer;
+  delete safe.lockedAtServer;
+  delete safe.reopenedAtServer;
+  return safe;
+}
+
 const getTeamsHandler = requireAuth(async (req, res, user) => {
   const eventId = getQueryParam(req, 'eventId');
   const scope = getQueryParam(req, 'scope').toLowerCase();
@@ -86,11 +104,12 @@ const getTeamsHandler = requireAuth(async (req, res, user) => {
       delete teamData.inviteCode;
     }
 
+    const rawSubmission = subSnap.exists ? (subSnap.data() as Record<string, unknown>) : null;
     res.status(200).json({
       ok: true,
       scope: 'self',
       team: teamData,
-      submission: subSnap.exists ? subSnap.data() : null,
+      submission: rawSubmission ? sanitizeSubmissionForStudent(rawSubmission) : null,
     });
   } catch (err) {
     const message = err instanceof Error ? err.message : '';
@@ -107,6 +126,7 @@ const getTeamsHandler = requireAuth(async (req, res, user) => {
 
 export default async function handler(req: VercelRequest, res: VercelResponse): Promise<void> {
   applySecurityHeaders(res);
+  res.setHeader('Cache-Control', 'no-store');
 
   if (handleCors(req, res, ['GET'])) {
     return;

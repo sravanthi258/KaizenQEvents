@@ -202,6 +202,8 @@ export interface TeamRecord {
   updatedAt: string;
 }
 
+export type SubmissionStatus = 'draft' | 'final';
+
 export interface HackathonSubmission {
   submissionId: string;
   eventId: string;
@@ -217,8 +219,16 @@ export interface HackathonSubmission {
   demoUrl?: string;
   videoUrl?: string;
   deckUrl?: string;
+  submissionStatus?: SubmissionStatus;
+  isPublic?: boolean;
+  locked?: boolean;
+  lockedAt?: string | null;
+  reopened?: boolean;
+  reopenedAt?: string | null;
+  finalizedAt?: string | null;
   submittedAt: string;
   updatedAt: string;
+  flagged?: boolean;
 }
 
 export type AnnouncementScope = 'general' | 'event';

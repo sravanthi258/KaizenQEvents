@@ -242,7 +242,7 @@ const HackathonWorkspacePage: React.FC = () => {
 
         {user && team && (
           <ProjectSubmissionForm
-            key={`${team.teamId}_${submission?.updatedAt || 'new'}`}
+            key={team.teamId}
             event={event}
             team={team}
             submission={submission}

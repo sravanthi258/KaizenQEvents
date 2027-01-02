@@ -2,6 +2,7 @@ import { apiFetch } from './apiClient';
 import type {
   HackathonSubmission,
   OpenTeamSummary,
+  SubmissionStatus,
   TeamJoinRequest,
   TeamRecord,
 } from '../types';
@@ -29,6 +30,8 @@ export type TeamManageAction =
 
 export interface ProjectSubmissionInput {
   teamId: string;
+  submissionStatus?: SubmissionStatus;
+  isPublic?: boolean;
   title: string;
   tagline: string;
   description: string;

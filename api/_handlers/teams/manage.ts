@@ -108,7 +108,27 @@ const manageTeamHandler = requireAuth(async (req, res, user) => {
         }
 
         const membershipRef = db.collection('teamMemberships').doc(`${eventId}_${user.uid}`);
-        await tx.get(membershipRef);
+        const submissionId =
+          typeof team.submissionId === 'string' && team.submissionId
+            ? team.submissionId
+            : `${eventId}_${teamId}`;
+        const submissionRef = db.collection('submissions').doc(submissionId);
+        const [, submissionSnap] = await Promise.all([
+          tx.get(membershipRef),
+          tx.get(submissionRef),
+        ]);
+
+        if (submissionSnap.exists) {
+          const subData = submissionSnap.data() as Record<string, unknown>;
+          if (subData.locked === true) {
+            return {
+              kind: 'error',
+              status: 409,
+              code: 'SUBMISSION_LOCKED',
+              message: 'Cannot leave a team while its submission is locked by an administrator.',
+            };
+          }
+        }
 
         const nextMemberUids = memberUids.filter((id) => id !== user.uid);
         const nextMembers = members.filter((m) => String(m.uid || '') !== user.uid);
@@ -119,6 +139,13 @@ const manageTeamHandler = requireAuth(async (req, res, user) => {
           updatedAt: nowIso,
           updatedAtServer: FieldValue.serverTimestamp(),
         });
+        if (submissionSnap.exists) {
+          tx.update(submissionRef, {
+            memberUids: nextMemberUids,
+            updatedAt: nowIso,
+            updatedAtServer: FieldValue.serverTimestamp(),
+          });
+        }
         tx.delete(membershipRef);
 
         return { kind: 'ok', data: { action, teamId, leftUid: user.uid } };
@@ -161,7 +188,27 @@ const manageTeamHandler = requireAuth(async (req, res, user) => {
         }
 
         const targetMembershipRef = db.collection('teamMemberships').doc(`${eventId}_${targetUid}`);
-        await tx.get(targetMembershipRef);
+        const submissionId =
+          typeof team.submissionId === 'string' && team.submissionId
+            ? team.submissionId
+            : `${eventId}_${teamId}`;
+        const submissionRef = db.collection('submissions').doc(submissionId);
+        const [, submissionSnap] = await Promise.all([
+          tx.get(targetMembershipRef),
+          tx.get(submissionRef),
+        ]);
+
+        if (submissionSnap.exists) {
+          const subData = submissionSnap.data() as Record<string, unknown>;
+          if (subData.locked === true) {
+            return {
+              kind: 'error',
+              status: 409,
+              code: 'SUBMISSION_LOCKED',
+              message: 'Cannot remove members while the submission is locked by an administrator.',
+            };
+          }
+        }
 
         const nextMemberUids = memberUids.filter((id) => id !== targetUid);
         const nextMembers = members.filter((m) => String(m.uid || '') !== targetUid);
@@ -172,6 +219,13 @@ const manageTeamHandler = requireAuth(async (req, res, user) => {
           updatedAt: nowIso,
           updatedAtServer: FieldValue.serverTimestamp(),
         });
+        if (submissionSnap.exists) {
+          tx.update(submissionRef, {
+            memberUids: nextMemberUids,
+            updatedAt: nowIso,
+            updatedAtServer: FieldValue.serverTimestamp(),
+          });
+        }
         tx.delete(targetMembershipRef);
 
         return {
@@ -282,15 +336,48 @@ const manageTeamHandler = requireAuth(async (req, res, user) => {
       }
 
       const inviteRef = inviteCode ? db.collection('teamInvites').doc(inviteCode) : null;
+      const submissionId =
+        typeof team.submissionId === 'string' && team.submissionId
+          ? team.submissionId
+          : `${eventId}_${teamId}`;
+      const submissionRef = db.collection('submissions').doc(submissionId);
       const membershipRefs = memberUids.map((uid) =>
         db.collection('teamMemberships').doc(`${eventId}_${uid}`)
       );
 
-      // Read all docs before executing deletes
-      const [inviteSnap, ...membershipSnaps] = await Promise.all([
+      // Read all docs before executing checks/deletes
+      const [inviteSnap, submissionSnap, ...membershipSnaps] = await Promise.all([
         inviteRef ? tx.get(inviteRef) : Promise.resolve(null),
+        tx.get(submissionRef),
         ...membershipRefs.map((ref) => tx.get(ref)),
       ]);
+
+      if (submissionSnap.exists) {
+        const subData = submissionSnap.data() as Record<string, unknown>;
+        if (subData.locked === true) {
+          return {
+            kind: 'error',
+            status: 409,
+            code: 'SUBMISSION_LOCKED',
+            message: 'Cannot disband a team whose submission is locked by an administrator.',
+          };
+        }
+        if (subData.submissionStatus !== 'draft') {
+          return {
+            kind: 'error',
+            status: 409,
+            code: 'SUBMISSION_FINALIZED',
+            message: 'Cannot disband a team with a finalized submission.',
+          };
+        }
+        return {
+          kind: 'error',
+          status: 409,
+          code: 'SUBMISSION_EXISTS',
+          message:
+            'Cannot disband a team while a saved project draft exists. Contact an organizer or administrator to remove it first.',
+        };
+      }
 
       if (inviteRef && inviteSnap?.exists) {
         tx.delete(inviteRef);

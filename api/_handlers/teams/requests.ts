@@ -326,11 +326,13 @@ const mutateRequestHandler = requireAuth(async (req, res, user) => {
       const teamRef = db.collection('teams').doc(teamId);
       const eventRef = db.collection('events').doc(eventId);
       const membershipRef = db.collection('teamMemberships').doc(`${eventId}_${requesterUid}`);
+      const submissionRef = db.collection('submissions').doc(`${eventId}_${teamId}`);
 
-      const [teamSnap, eventSnap, membershipSnap] = await Promise.all([
+      const [teamSnap, eventSnap, membershipSnap, submissionSnap] = await Promise.all([
         tx.get(teamRef),
         tx.get(eventRef),
         tx.get(membershipRef),
+        tx.get(submissionRef),
       ]);
 
       if (!teamSnap.exists) {
@@ -372,6 +374,18 @@ const mutateRequestHandler = requireAuth(async (req, res, user) => {
         return { kind: 'error', status: 409, code: 'TEAM_LOCKED', message: 'Cannot add members after team is locked or submitted.' };
       }
 
+      const existingSub = submissionSnap.exists
+        ? (submissionSnap.data() as Record<string, unknown>)
+        : null;
+      if (existingSub?.locked === true) {
+        return {
+          kind: 'error',
+          status: 409,
+          code: 'SUBMISSION_LOCKED',
+          message: 'Cannot approve join request while the team\'s submission is locked by an administrator.',
+        };
+      }
+
       const memberUids = Array.isArray(team.memberUids) ? (team.memberUids as string[]) : [];
       const members = Array.isArray(team.members) ? (team.members as Record<string, unknown>[]) : [];
       const maxSize = Number(team.maxSize) || 4;
@@ -410,6 +424,13 @@ const mutateRequestHandler = requireAuth(async (req, res, user) => {
         updatedAt: nowIso,
         updatedAtServer: FieldValue.serverTimestamp(),
       });
+      if (existingSub && existingSub.submissionStatus === 'draft') {
+        tx.update(submissionRef, {
+          memberUids: nextMemberUids,
+          updatedAt: nowIso,
+          updatedAtServer: FieldValue.serverTimestamp(),
+        });
+      }
       tx.set(membershipRef, {
         eventId,
         uid: requesterUid,

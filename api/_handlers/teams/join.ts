@@ -93,11 +93,13 @@ const joinTeamHandler = requireAuth(async (req, res, user) => {
       const eventRef = db.collection('events').doc(eventId);
       const teamRef = db.collection('teams').doc(teamId);
       const membershipRef = db.collection('teamMemberships').doc(`${eventId}_${user.uid}`);
+      const submissionRef = db.collection('submissions').doc(`${eventId}_${teamId}`);
 
-      const [eventSnap, teamSnap, membershipSnap] = await Promise.all([
+      const [eventSnap, teamSnap, membershipSnap, submissionSnap] = await Promise.all([
         tx.get(eventRef),
         tx.get(teamRef),
         tx.get(membershipRef),
+        tx.get(submissionRef),
       ]);
 
       if (!eventSnap.exists) {
@@ -160,6 +162,18 @@ const joinTeamHandler = requireAuth(async (req, res, user) => {
         };
       }
 
+      const existingSub = submissionSnap.exists
+        ? (submissionSnap.data() as Record<string, unknown>)
+        : null;
+      if (existingSub?.locked === true) {
+        return {
+          kind: 'error',
+          status: 409,
+          code: 'SUBMISSION_LOCKED',
+          message: 'Cannot join a team while its submission is locked by an administrator.',
+        };
+      }
+
       const memberUids = Array.isArray(team.memberUids)
         ? (team.memberUids as string[])
         : [];
@@ -214,6 +228,14 @@ const joinTeamHandler = requireAuth(async (req, res, user) => {
         updatedAt: nowIso,
         updatedAtServer: FieldValue.serverTimestamp(),
       });
+
+      if (existingSub && existingSub.submissionStatus === 'draft') {
+        tx.update(submissionRef, {
+          memberUids: nextMemberUids,
+          updatedAt: nowIso,
+          updatedAtServer: FieldValue.serverTimestamp(),
+        });
+      }
 
       tx.set(membershipRef, {
         uid: user.uid,
